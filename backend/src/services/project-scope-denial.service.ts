@@ -26,6 +26,11 @@ export interface ProjectScopeDenialContext {
   path: string;
   ipAddress: string;
   userAgent: string;
+  /**
+   * 外部アプリ（Claude のコネクタ等）の client_id（claude-connector 要件3.4）。
+   * 画面の経路は渡さない。渡したときだけ監査の metadata に残す
+   */
+  externalClientId?: string;
 }
 
 /**
@@ -55,6 +60,9 @@ export async function recordProjectScopeDenied(
         path,
         ipAddress: context.ipAddress,
         userAgent: context.userAgent,
+        ...(context.externalClientId !== undefined
+          ? { externalClientId: context.externalClientId }
+          : {}),
       },
     });
   } catch (error) {

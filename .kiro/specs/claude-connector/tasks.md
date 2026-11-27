@@ -33,7 +33,7 @@
   - _Boundary: ExportAuditService, export-audit.schema, audit-log-actions_
   - _Requirements: 3.1, 3.3_
 
-- [ ] 1.4 (P) 権限の拒否と閲覧範囲の外の記録に、外部アプリを残せるようにする
+- [x] 1.4 (P) 権限の拒否と閲覧範囲の外の記録に、外部アプリを残せるようにする
   - 権限の確認の失敗の記録を要求に依存しない形で外へ出し、任意の外部アプリの識別子を metadata に残す
   - 閲覧範囲の外の記録の文脈に、任意の外部アプリの識別子を足して監査の metadata に残す
   - 画面の経路からの呼び出し（外部アプリなし）の記録の形が変わらないことを、既存の試験で確かめる
@@ -386,3 +386,4 @@
 
 - 1.1：MCP SDK は server 2.4.0・node 2.1.2・express 2.0.2 を固定。`legacy: 'stateless'` の 2025 年代の要求には、`responseMode: 'json'` でも SSE（`text/event-stream` の `message` 1 件）で返る（`responseMode` は 2026-07-28 の要求だけに効き、legacy を JSON にするオプションは無い）。/mcp の試験の手助けは SSE を読む
 - 1.1：`npm run test:unit -- <path>` は単体の全件を流す。1 ファイルは `npm --prefix backend exec -- vitest run --root backend <path>` で流す
+- 1.4：`recordPermissionCheckFailure(actorId, perm, ip, ua, prismaClient?, { externalClientId })` は異常の観測（`observeSecurityAnomaly` の permission_denied）を呼ばない。ConnectorGuard（2.1）は観測を自分で呼ぶ。`recordProjectScopeDenied` は内部で scope_denied の観測を呼ぶ。ip・userAgent は string なので、null は `'unknown'` に替えて渡す
