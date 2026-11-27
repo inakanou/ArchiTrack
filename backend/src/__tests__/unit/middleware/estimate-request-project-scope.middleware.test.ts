@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import request from 'supertest';
 import type { ProjectAccessDecision } from '../../../services/project-scope.service.js';
+import type { PrismaClient } from '../../../generated/prisma/client.js';
 
 const mockPrisma = vi.hoisted(() => ({
   estimateRequest: { findUnique: vi.fn() },
@@ -22,6 +23,7 @@ vi.mock('../../../db.js', () => ({
 }));
 
 import {
+  findProjectIdOfReceivedQuotation,
   requireBodyItemizedStatementProjectScope,
   requireEstimateRequestProjectScope,
   requireProjectParamScope,
@@ -477,5 +479,85 @@ describe('作成の要求が指す内訳書の判定（42.4）', () => {
     });
 
     expect(reached).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('受領見積書から案件を引く（claude-connector タスク1.5）', () => {
+  const DELETED_AT = new Date('2026-11-01T00:00:00.000Z');
+  const prismaWith = (row: unknown) => {
+    const findUnique = vi.fn().mockResolvedValue(row);
+    return {
+      prisma: { receivedQuotation: { findUnique } } as unknown as PrismaClient,
+      findUnique,
+    };
+  };
+
+  it('受領見積書の案件を返し、渡された Prisma で論理削除と見積依頼の案件を読む', async () => {
+    const { prisma, findUnique } = prismaWith({
+      projectId: 'project-a',
+      deletedAt: null,
+      estimateRequest: { projectId: 'project-a', deletedAt: null },
+    });
+
+    await expect(findProjectIdOfReceivedQuotation(prisma, 'rq-1')).resolves.toBe('project-a');
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: 'rq-1' },
+      select: {
+        projectId: true,
+        deletedAt: true,
+        estimateRequest: { select: { projectId: true, deletedAt: true } },
+      },
+    });
+    expect(mockPrisma.receivedQuotation.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('見積依頼に紐づかない受領見積書は受領見積書の案件を返す', async () => {
+    const { prisma } = prismaWith({
+      projectId: 'project-b',
+      deletedAt: null,
+      estimateRequest: null,
+    });
+
+    await expect(findProjectIdOfReceivedQuotation(prisma, 'rq-2')).resolves.toBe('project-b');
+  });
+
+  it('受領見積書に案件が無ければ見積依頼の案件を返す', async () => {
+    const { prisma } = prismaWith({
+      projectId: null,
+      deletedAt: null,
+      estimateRequest: { projectId: 'project-c', deletedAt: null },
+    });
+
+    await expect(findProjectIdOfReceivedQuotation(prisma, 'rq-3')).resolves.toBe('project-c');
+  });
+
+  /**
+   * @requirement claude-connector/REQ-11.3
+   */
+  it('受領見積書が無いか、受領見積書か見積依頼が論理削除されているか、案件が引けなければ null を返す', async () => {
+    const rows: Array<{ label: string; row: unknown }> = [
+      { label: '無い', row: null },
+      {
+        label: '受領見積書の論理削除',
+        row: { projectId: 'project-a', deletedAt: DELETED_AT, estimateRequest: null },
+      },
+      {
+        label: '見積依頼の論理削除',
+        row: {
+          projectId: 'project-a',
+          deletedAt: null,
+          estimateRequest: { projectId: 'project-a', deletedAt: DELETED_AT },
+        },
+      },
+      { label: '案件なし', row: { projectId: null, deletedAt: null, estimateRequest: null } },
+    ];
+
+    for (const { label, row } of rows) {
+      const { prisma } = prismaWith(row);
+      expect({ label, projectId: await findProjectIdOfReceivedQuotation(prisma, 'rq-x') }).toEqual({
+        label,
+        projectId: null,
+      });
+    }
   });
 });

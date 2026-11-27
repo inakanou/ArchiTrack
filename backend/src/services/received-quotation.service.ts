@@ -61,7 +61,7 @@
 
 import { createHash, randomUUID } from 'crypto';
 import type { PrismaClient, Prisma } from '../generated/prisma/client.js';
-import type { IAuditLogService } from '../types/audit-log.types.js';
+import type { IAuditLogService, ReceivedQuotationAuditMetadata } from '../types/audit-log.types.js';
 import { RECEIVED_QUOTATION_TARGET_TYPE } from '../types/audit-log.types.js';
 import type { StorageProvider, SignedUrlOptions } from '../storage/storage-provider.interface.js';
 import {
@@ -102,9 +102,9 @@ import {
 import { getSharedProjectScopeService, type ProjectScopeService } from './project-scope.service.js';
 
 /**
- * ファイルサイズ上限（10MB）
+ * ファイルサイズ上限（10MB）。claude-connector の 1 回限りのアップロード先も同じ上限を使う
  */
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
+export const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 /**
  * 同じ案件の二重登録の判定を直列化する取引ロックの名前空間（pg_advisory_xact_lock の第1キー。第2キーは
@@ -129,9 +129,9 @@ export function computeOriginalFingerprint(buffer: Buffer): string {
 }
 
 /**
- * 許可されるMIMEタイプ
+ * 許可されるMIMEタイプ。claude-connector の 1 回限りのアップロード先も同じ種類の規則を使う
  */
-const ALLOWED_MIME_TYPES = [
+export const ALLOWED_MIME_TYPES: readonly string[] = [
   // PDF
   'application/pdf',
   // Excel
@@ -260,13 +260,27 @@ export type QuotationContext =
  * の章の D15、タスク123.2）
  *
  * - screen: 本機能の画面の登録（見積依頼の配下・案件の配下）。確認済みの経路は画面になる
- * - archibench: claude-connector の登録。確認済みを送るときは確認の日時を添える（D16）
+ * - archibench: claude-connector の登録。確認済みを送るときは確認の日時を添える（D16）。外部アプリの識別子
+ *   （OAuth の client_id）は作成の監査ログの metadata に残す（claude-connector の 3.2）
  *
  * 要求の本文の検証（zod）には欄を置かず、呼び出し元のコードが決める（画面の利用者が経路を偽れないように）
  */
 export type QuotationOrigin =
   | { readonly kind: 'screen' }
-  | { readonly kind: 'archibench'; readonly readingConfirmedAt: Date | null };
+  | {
+      readonly kind: 'archibench';
+      readonly readingConfirmedAt: Date | null;
+      readonly externalClientId: string;
+    };
+
+/**
+ * claude-connector の登録の作成の監査ログの metadata（claude-connector の 3.2。受領見積書の監査の出所の決まりに揃える）
+ *
+ * @param externalClientId - 登録した外部アプリの識別子（OAuth の client_id）
+ */
+function connectorAuditMetadata(externalClientId: string): ReceivedQuotationAuditMetadata {
+  return { source: 'claude_connector', externalClientId };
+}
 
 /** 案件の配下の一覧の対象（D2。既定の requested は見積依頼に紐づくものだけ） */
 export interface FindByProjectIdOptions {
@@ -454,7 +468,7 @@ export class ReceivedQuotationService {
    */
   private validateFileType(file: FileInfo): void {
     if (!ALLOWED_MIME_TYPES.includes(file.mimeType)) {
-      throw new InvalidFileTypeError(file.mimeType, ALLOWED_MIME_TYPES);
+      throw new InvalidFileTypeError(file.mimeType, [...ALLOWED_MIME_TYPES]);
     }
   }
 
@@ -556,6 +570,24 @@ export class ReceivedQuotationService {
   }
 
   /**
+   * 同じ案件の論理削除されていない（論理削除された見積依頼の配下のものも除く）自分以外の受領見積書で、
+   * 同じ指紋のものの条件（D6。二重登録の判定と同じ指紋の件数が同じ条件を使う）
+   */
+  private sharedOriginalWhere(params: {
+    projectId: string;
+    fileSha256: string;
+    excludeId: string | null;
+  }): Prisma.ReceivedQuotationWhereInput {
+    return {
+      projectId: params.projectId,
+      fileSha256: params.fileSha256,
+      deletedAt: null,
+      OR: [{ estimateRequestId: null }, { estimateRequest: { is: { deletedAt: null } } }],
+      ...(params.excludeId !== null ? { id: { not: params.excludeId } } : {}),
+    };
+  }
+
+  /**
    * 同じ案件の二重登録を判定する（D6。48.3・48.4・48.7）
    *
    * 呼び出し元のトランザクションの中で案件の勧告ロックを取り、同じ案件の論理削除されていない（論理削除された
@@ -577,13 +609,7 @@ export class ReceivedQuotationService {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORIGINAL_FILE_LOCK_NAMESPACE}::int, hashtext(${params.projectId}))`;
 
     const others = await tx.receivedQuotation.findMany({
-      where: {
-        projectId: params.projectId,
-        fileSha256: params.fileSha256,
-        deletedAt: null,
-        OR: [{ estimateRequestId: null }, { estimateRequest: { is: { deletedAt: null } } }],
-        ...(params.excludeId !== null ? { id: { not: params.excludeId } } : {}),
-      },
+      where: this.sharedOriginalWhere(params),
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,
@@ -959,6 +985,10 @@ export class ReceivedQuotationService {
               lineItemCount: correctedLineItems?.length ?? 0,
               ...ledgerAuditFields(quotation),
             },
+            // claude-connector の登録は出所と外部アプリを残す（claude-connector の 3.2）。画面の登録は持たない
+            ...(input.origin.kind === 'archibench'
+              ? { metadata: connectorAuditMetadata(input.origin.externalClientId) }
+              : {}),
           },
           tx
         );
@@ -1010,6 +1040,32 @@ export class ReceivedQuotationService {
       await this.removeUncommittedUpload(uploaded.filePath);
       throw error;
     }
+  }
+
+  /**
+   * 同じ原本の指紋を持つ他の受領見積書の数を数える（claude-connector の 11.2・11.4）
+   *
+   * 二重登録の判定と同じ条件（同じ案件の、論理削除されていない・論理削除された見積依頼の配下でない、自分以外）で
+   * 数える。案件は閲覧範囲の判定の単位のため、数えるのは利用者の閲覧範囲の中のものだけになる。指紋の無い
+   * 受領見積書は 0 を返す
+   *
+   * @param quotation - 数える基の受領見積書（ID・案件・指紋）
+   */
+  async countSharedOriginals(quotation: {
+    id: string;
+    projectId: string;
+    fileSha256: string | null;
+  }): Promise<number> {
+    if (quotation.fileSha256 === null) {
+      return 0;
+    }
+    return this.prisma.receivedQuotation.count({
+      where: this.sharedOriginalWhere({
+        projectId: quotation.projectId,
+        fileSha256: quotation.fileSha256,
+        excludeId: quotation.id,
+      }),
+    });
   }
 
   /**

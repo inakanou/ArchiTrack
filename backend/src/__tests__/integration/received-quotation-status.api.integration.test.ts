@@ -2507,7 +2507,7 @@ describe('Received Quotation & Status API Integration Tests', () => {
           name: `経路の受領見積書_${suffix}`,
           submittedAt: new Date('2026-11-21T00:00:00.000Z'),
           lineItems: [{ name: '経路の明細', sortOrder: 0, quantity: 2, unitPrice: 1500 }],
-          origin: { kind: 'archibench', readingConfirmedAt },
+          origin: { kind: 'archibench', readingConfirmedAt, externalClientId: 'client-001' },
           ...extra,
         },
         testUserId

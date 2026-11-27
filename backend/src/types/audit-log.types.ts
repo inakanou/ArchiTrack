@@ -463,13 +463,18 @@ export type ReceivedQuotationAuditAction = (typeof RECEIVED_QUOTATION_AUDIT_ACTI
 export const RECEIVED_QUOTATION_TARGET_TYPE = 'ReceivedQuotation' as const;
 
 /**
- * 受領見積書の監査ログの metadata の出所（unit-price-ledger）
+ * 受領見積書の監査ログの metadata の出所（unit-price-ledger・claude-connector）
  * - ledger_import：単価台帳の取り込み（RECEIVED_QUOTATION_CREATED）
  * - unit_price_ledger：単価台帳の画面での修正・印の更新・削除（RECEIVED_QUOTATION_UPDATED / DELETED）
+ * - claude_connector：Claude のコネクタからの登録（RECEIVED_QUOTATION_CREATED。claude-connector の 3.2）
  *
  * 受領見積書の画面からの操作は出所を持たない
  */
-export const RECEIVED_QUOTATION_AUDIT_SOURCES = ['ledger_import', 'unit_price_ledger'] as const;
+export const RECEIVED_QUOTATION_AUDIT_SOURCES = [
+  'ledger_import',
+  'unit_price_ledger',
+  'claude_connector',
+] as const;
 
 /**
  * 受領見積書の監査ログの metadata の出所の型
@@ -477,11 +482,13 @@ export const RECEIVED_QUOTATION_AUDIT_SOURCES = ['ledger_import', 'unit_price_le
 export type ReceivedQuotationAuditSource = (typeof RECEIVED_QUOTATION_AUDIT_SOURCES)[number];
 
 /**
- * 単価台帳から書く受領見積書の監査ログの metadata
+ * 受領見積書の監査ログの metadata
+ * - 単価台帳から書くものは出所だけを持つ
+ * - Claude のコネクタからの登録は、出所に加えて外部アプリの識別子（OAuth の client_id）を持つ（claude-connector の 3.2）
  */
-export type ReceivedQuotationAuditMetadata = {
-  source: ReceivedQuotationAuditSource;
-};
+export type ReceivedQuotationAuditMetadata =
+  | { source: Exclude<ReceivedQuotationAuditSource, 'claude_connector'> }
+  | { source: 'claude_connector'; externalClientId: string };
 
 /**
  * 自社情報管理の監査ログアクション一覧

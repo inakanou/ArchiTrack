@@ -41,7 +41,7 @@
   - _Boundary: authorize.middleware, project-scope-denial.service_
   - _Requirements: 3.4_
 
-- [ ] 1.5 受領見積書のサービスに、connector が使う入口と読み取りを足す
+- [x] 1.5 受領見積書のサービスに、connector が使う入口と読み取りを足す
   - ArchiBench の経路の出所に外部アプリの識別子を持たせ、作成の監査ログの metadata に出所（Claude のコネクタ）と外部アプリを残す
   - 同じ原本の指紋を持つ受領見積書の件数を、既存の受領見積書について数える読み取りを足す（二重登録の判定と同じ案件の条件）
   - 受領見積書から案件を引く関数を足す（受領見積書の案件、無ければ見積依頼の案件。どちらかが論理削除されていれば無し）
@@ -395,3 +395,4 @@
 - 2.5：`SurveyImageRecord {id, originalPath, annotatedThumbnailPath, comment, annotations}` を photo-renderer.ts で定めた（comment は呼ぶ側が 2,000 字で切り、annotations は `summarizeAnnotations` の結果）。4.3 は `toPhotoTextEntry`・`measurePhoto` と同じ文字の欄の形で結果を作る。注釈付きの縮小画像が取り出せないときは原画像に替えず `unavailable`
 - 2.6：`runTool` と `defineTool` は backend/src/connector/run-tool.ts にある（design の 132 行の connector.types.ts ではない。循環の import を避けるため）。読み取りの操作が `export: null` を返すと INTERNAL でデータを返さない。失敗のログには userId を足す。service の 404・409 は INTERNAL のままなので、各操作（4.x〜6.x）が必要なら自分で替える
 - 3.1：`mountConnector(app, mounted, deps)` は backend/src/connector/mount-connector.ts。`ConnectorDeps` は今 `{ nodeEnv }` だけで、3.2 が操作の一覧、5.3 がアップロードの部品を足す。`MountedExternalAppOAuth` に `issuer` を足した（oauth/provider.ts）。app.ts 全体の起動では client-registry が先に http を拒むので、connector の設定の誤りは mountConnector の直の呼び出しで確かめる
+- 1.5：`QuotationOrigin` の archibench は `externalClientId` を持ち、作成の監査 metadata に `{source:'claude_connector', externalClientId}` を残す（本番で archibench の出所を作るのは connector だけ）。`countSharedOriginals(…)` は二重登録の判定と同じ条件（private `sharedOriginalWhere`）。`findProjectIdOfReceivedQuotation(prisma, id)` は estimate-request-project-scope.middleware.ts にあり、案件の論理削除は見ない（ConnectorGuard が `evaluateProjectAccess` で見る）。`computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE` を export

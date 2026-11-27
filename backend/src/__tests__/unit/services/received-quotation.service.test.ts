@@ -26,6 +26,9 @@ import type { ProjectScopeService } from '../../../services/project-scope.servic
 import {
   ReceivedQuotationService,
   RECEIVED_QUOTATION_SIGNED_URL_EXPIRES_IN,
+  ALLOWED_MIME_TYPES,
+  MAX_FILE_SIZE,
+  computeOriginalFingerprint,
 } from '../../../services/received-quotation.service.js';
 import type { PrismaClient } from '../../../generated/prisma/client.js';
 import type { StorageProvider } from '../../../storage/storage-provider.interface.js';
@@ -5433,7 +5436,7 @@ describe('ReceivedQuotationService', () => {
         const sentAt = new Date(Date.now() - 60 * 60 * 1000);
 
         await createFrom(
-          { kind: 'archibench', readingConfirmedAt: sentAt },
+          { kind: 'archibench', readingConfirmedAt: sentAt, externalClientId: 'client-001' },
           { readingStatus: 'CONFIRMED' }
         );
 
@@ -5458,7 +5461,11 @@ describe('ReceivedQuotationService', () => {
           const txClient = setupCreateTx();
 
           await createFrom(
-            { kind: 'archibench', readingConfirmedAt: new Date(acceptedAt.getTime()) },
+            {
+              kind: 'archibench',
+              readingConfirmedAt: new Date(acceptedAt.getTime()),
+              externalClientId: 'client-001',
+            },
             { readingStatus: 'CONFIRMED' }
           );
 
@@ -5492,7 +5499,7 @@ describe('ReceivedQuotationService', () => {
             mockAuditLogService.createLog.mockClear();
 
             const error: unknown = await createFrom(
-              { kind: 'archibench', readingConfirmedAt },
+              { kind: 'archibench', readingConfirmedAt, externalClientId: 'client-001' },
               { readingStatus: 'CONFIRMED', file: pdfFile() }
             ).then(
               () => null,
@@ -5535,7 +5542,7 @@ describe('ReceivedQuotationService', () => {
           const txClient = setupCreateTx();
 
           const { quotation } = await createFrom(
-            { kind: 'archibench', readingConfirmedAt: future },
+            { kind: 'archibench', readingConfirmedAt: future, externalClientId: 'client-001' },
             extra
           );
 
@@ -5552,7 +5559,11 @@ describe('ReceivedQuotationService', () => {
         const txClient = setupCreateTx();
 
         await createFrom(
-          { kind: 'archibench', readingConfirmedAt: new Date(Date.now() - 1000) },
+          {
+            kind: 'archibench',
+            readingConfirmedAt: new Date(Date.now() - 1000),
+            externalClientId: 'client-001',
+          },
           { readingStatus: 'CONFIRMED' }
         );
 
@@ -5565,7 +5576,11 @@ describe('ReceivedQuotationService', () => {
       it('監査ログの作成の後・更新の前後・論理削除の前に経路を入れる', async () => {
         setupCreateTx();
         await createFrom(
-          { kind: 'archibench', readingConfirmedAt: new Date(Date.now() - 1000) },
+          {
+            kind: 'archibench',
+            readingConfirmedAt: new Date(Date.now() - 1000),
+            externalClientId: 'client-001',
+          },
           { readingStatus: 'CONFIRMED' }
         );
         const [createdLog] = mockAuditLogService.createLog.mock.calls[0]!;
@@ -6669,6 +6684,197 @@ describe('ReceivedQuotationService', () => {
 
         expect(uploadedPaths()).toHaveLength(1);
         expect(deletedPaths()).toEqual([OLD_PATH]);
+      });
+    });
+  });
+
+  describe('claude-connector の入口と読み取り（claude-connector タスク1.5）', () => {
+    const CLIENT_ID = 'client-claude-001';
+    const SHA = 'a'.repeat(64);
+
+    const setupConnectorTx = () => {
+      const txClient = {
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        estimateRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'er-001',
+            deletedAt: null,
+            projectId: 'project-001',
+            tradingPartnerId: 'tp-001',
+            tradingPartner: { name: '協力業者A' },
+          }),
+        },
+        receivedQuotation: {
+          findMany: vi.fn().mockResolvedValue([]),
+          create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+            id: 'rq-connector',
+            createdAt: new Date('2026-11-28T00:00:00.000Z'),
+            updatedAt: new Date('2026-11-28T00:00:00.000Z'),
+            deletedAt: null,
+            ...data,
+            lineItems: [],
+            readingConfirmedBy: null,
+          })),
+          update: vi.fn(),
+        },
+        receivedQuotationLineItem: {
+          createMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+      };
+      vi.mocked(mockPrisma.$transaction).mockImplementation(async (fn) =>
+        fn(txClient as unknown as PrismaClient)
+      );
+      return txClient;
+    };
+
+    const createVia = (
+      origin: Parameters<ReceivedQuotationService['create']>[1]['origin'],
+      extra: Partial<Parameters<ReceivedQuotationService['create']>[1]> = {}
+    ) =>
+      service.create(
+        { kind: 'estimateRequest', estimateRequestId: 'er-001' },
+        {
+          name: 'コネクタの受領見積書',
+          submittedAt: new Date('2026-11-20T00:00:00.000Z'),
+          lineItems: [{ name: '明細', sortOrder: 0, amount: 100 }],
+          origin,
+          ...extra,
+        },
+        ACTOR_ID
+      );
+
+    describe('作成の監査ログの出所と外部アプリ', () => {
+      /**
+       * @requirement claude-connector/REQ-3.2
+       */
+      it('ArchiBench の入口の登録は、確認済みでも未確認でも、作成の監査ログの metadata に出所と外部アプリを残す', async () => {
+        const cases: Array<Partial<Parameters<ReceivedQuotationService['create']>[1]>> = [
+          { readingStatus: 'CONFIRMED' },
+          { readingStatus: 'UNCONFIRMED' },
+          {},
+        ];
+
+        for (const extra of cases) {
+          setupConnectorTx();
+          mockAuditLogService.createLog.mockClear();
+
+          await createVia(
+            {
+              kind: 'archibench',
+              readingConfirmedAt: new Date(Date.now() - 60_000),
+              externalClientId: CLIENT_ID,
+            },
+            extra
+          );
+
+          expect(mockAuditLogService.createLog).toHaveBeenCalledTimes(1);
+          const [input] = mockAuditLogService.createLog.mock.calls[0]!;
+          expect(input.action).toBe('RECEIVED_QUOTATION_CREATED');
+          expect(input.metadata).toEqual({
+            source: 'claude_connector',
+            externalClientId: CLIENT_ID,
+          });
+        }
+      });
+
+      it('画面の入口の登録は、監査ログに metadata を持たせず、応答に出所や外部アプリを足さない', async () => {
+        setupConnectorTx();
+
+        const result = await createVia({ kind: 'screen' }, { readingStatus: 'CONFIRMED' });
+
+        const [input] = mockAuditLogService.createLog.mock.calls[0]!;
+        expect(input).not.toHaveProperty('metadata');
+        expect(Object.keys(result).sort()).toEqual(['quotation', 'sharedOriginalCount']);
+        expect(result.quotation).not.toHaveProperty('externalClientId');
+        expect(result.quotation).not.toHaveProperty('source');
+        expect(result.quotation.readingConfirmationRoute).toBe('SCREEN');
+      });
+
+      it('外部アプリの識別子を DB の受領見積書の列として書かない', async () => {
+        const txClient = setupConnectorTx();
+
+        await createVia({
+          kind: 'archibench',
+          readingConfirmedAt: null,
+          externalClientId: CLIENT_ID,
+        });
+
+        const data = txClient.receivedQuotation.create.mock.calls[0]![0].data;
+        expect(data).not.toHaveProperty('externalClientId');
+        expect(data).not.toHaveProperty('origin');
+      });
+    });
+
+    describe('countSharedOriginals', () => {
+      /**
+       * @requirement claude-connector/REQ-11.2
+       * @requirement claude-connector/REQ-11.4
+       */
+      it('同じ案件の論理削除されていない（見積依頼の論理削除も除く）自分以外の同じ指紋の数を数える', async () => {
+        vi.mocked(mockPrisma.receivedQuotation.count).mockResolvedValue(2);
+
+        const count = await service.countSharedOriginals({
+          id: 'rq-self',
+          projectId: 'project-001',
+          fileSha256: SHA,
+        });
+
+        expect(count).toBe(2);
+        expect(mockPrisma.receivedQuotation.count).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(mockPrisma.receivedQuotation.count).mock.calls[0]![0]).toEqual({
+          where: {
+            projectId: 'project-001',
+            fileSha256: SHA,
+            deletedAt: null,
+            OR: [{ estimateRequestId: null }, { estimateRequest: { is: { deletedAt: null } } }],
+            id: { not: 'rq-self' },
+          },
+        });
+      });
+
+      it('指紋の無い受領見積書は数えずに 0 を返す', async () => {
+        const count = await service.countSharedOriginals({
+          id: 'rq-self',
+          projectId: 'project-001',
+          fileSha256: null,
+        });
+
+        expect(count).toBe(0);
+        expect(mockPrisma.receivedQuotation.count).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('外から使う指紋の計算・受け付ける種類・大きさの上限', () => {
+      it('指紋の計算・受け付けるファイルの種類・大きさの上限を export する', () => {
+        expect(computeOriginalFingerprint(Buffer.from('abc'))).toBe(
+          'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+        );
+        expect([...ALLOWED_MIME_TYPES]).toEqual([
+          'application/pdf',
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'image/jpeg',
+          'image/png',
+          'image/jpg',
+        ]);
+        expect(MAX_FILE_SIZE).toBe(10 * 1024 * 1024);
+      });
+
+      it('サービスの検査は export した種類と上限を使う', async () => {
+        setupConnectorTx();
+        const over = {
+          buffer: Buffer.from('x'),
+          originalName: '大きい.pdf',
+          mimeType: 'application/pdf',
+          size: MAX_FILE_SIZE + 1,
+        };
+
+        await expect(createVia({ kind: 'screen' }, { file: over })).rejects.toBeInstanceOf(
+          FileSizeLimitExceededError
+        );
+        await expect(
+          createVia({ kind: 'screen' }, { file: { ...over, size: 1, mimeType: 'text/plain' } })
+        ).rejects.toMatchObject({ details: { allowedMimeTypes: [...ALLOWED_MIME_TYPES] } });
       });
     });
   });
