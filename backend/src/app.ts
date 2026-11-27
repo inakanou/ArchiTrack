@@ -150,8 +150,13 @@ if (externalAppOAuth) {
   // 外部アプリ用の窓口の確認用の経路（要件51.2。業務データを返さない）。設定が無ければ載せない（404 のまま）
   mountExternalAppResourceRoutes(app, externalAppOAuth);
   // Claude のコネクタ（claude-connector 要件1.1、1.2、1.6）。経路ごとに本文を読むので、全体の本文の解析より前に載せる。
-  // 本番で資源の URL が https でなければ設定のエラーで起動を止める（要件9.3、9.11）
-  mountConnector(app, externalAppOAuth, { nodeEnv: process.env.NODE_ENV });
+  // 本番で資源の URL が https でなければ設定のエラーで起動を止める（要件9.3、9.11）。
+  // 操作の表（11 件）は claude-connector タスク 7 で渡す。それまでは操作を登録しない
+  mountConnector(app, externalAppOAuth, {
+    nodeEnv: process.env.NODE_ENV,
+    tools: [],
+    prisma: getPrismaClient(),
+  });
 }
 
 // Claude Vision API routes (registered BEFORE global body-parser to use route-level 50MB limit)

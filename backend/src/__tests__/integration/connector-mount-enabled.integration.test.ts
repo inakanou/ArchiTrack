@@ -125,23 +125,31 @@ describe('connector の載せ方（外部アプリの設定あり）', () => {
     it('NODE_ENV=production で資源の URL が http なら、設定のエラーを投げて何も載せない', async () => {
       const target = express();
 
-      expect(() => mountConnector(target, mounted, { nodeEnv: 'production' })).toThrow(
-        ConnectorConfigError
-      );
+      expect(() =>
+        mountConnector(target, mounted, {
+          nodeEnv: 'production',
+          tools: [],
+          prisma: getPrismaClient(),
+        })
+      ).toThrow(ConnectorConfigError);
       const response = await request(target).get(PRM_PATH);
       expect(response.status).toBe(404);
     });
 
     it('NODE_ENV が未設定でも本番と同じく https を求めて起動を止める', () => {
-      expect(() => mountConnector(express(), mounted, { nodeEnv: undefined })).toThrow(
-        ConnectorConfigError
-      );
+      expect(() =>
+        mountConnector(express(), mounted, {
+          nodeEnv: undefined,
+          tools: [],
+          prisma: getPrismaClient(),
+        })
+      ).toThrow(ConnectorConfigError);
     });
 
     it('試験の環境（NODE_ENV=test）では http の資源の URL でも載る', async () => {
       const target = express();
 
-      mountConnector(target, mounted, { nodeEnv: 'test' });
+      mountConnector(target, mounted, { nodeEnv: 'test', tools: [], prisma: getPrismaClient() });
 
       const response = await request(target).get(PRM_PATH);
       expect(response.status).toBe(200);

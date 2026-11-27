@@ -130,7 +130,7 @@
   - _Depends: 1.7_
   - _Requirements: 1.2, 1.6_
 
-- [ ] 3.2 同じ載せ方に /mcp を足し、要求ごとのサーバーに操作を登録する入口を作る
+- [x] 3.2 同じ載せ方に /mcp を足し、要求ごとのサーバーに操作を登録する入口を作る
   - Host と Origin の検査・経路だけの本文の解析・既存の認証と回数制限・認証の情報の受け渡しの順に前段を置く
   - 操作の一覧は、connector の載せ方の依存（deps）と要求ごとのサーバーの作り方に引数で渡す形にする。試験は試験の中だけの操作の一覧を渡し、本番の経路は 7 で操作の表（11 件）を渡す
   - 要求ごとに新しいサーバーを作り、渡された登録済みの操作を登録する。書き込みの操作には範囲の不足で 403 の step-up を返す設定を付け、step-up を返すときに範囲の拒否を記録する（外部アプリつき）。説明の末尾と注記で必要な範囲を示す
@@ -397,3 +397,4 @@
 - 3.1：`mountConnector(app, mounted, deps)` は backend/src/connector/mount-connector.ts。`ConnectorDeps` は今 `{ nodeEnv }` だけで、3.2 が操作の一覧、5.3 がアップロードの部品を足す。`MountedExternalAppOAuth` に `issuer` を足した（oauth/provider.ts）。app.ts 全体の起動では client-registry が先に http を拒むので、connector の設定の誤りは mountConnector の直の呼び出しで確かめる
 - 1.5：`QuotationOrigin` の archibench は `externalClientId` を持ち、作成の監査 metadata に `{source:'claude_connector', externalClientId}` を残す（本番で archibench の出所を作るのは connector だけ）。`countSharedOriginals(…)` は二重登録の判定と同じ条件（private `sharedOriginalWhere`）。`findProjectIdOfReceivedQuotation(prisma, id)` は estimate-request-project-scope.middleware.ts にあり、案件の論理削除は見ない（ConnectorGuard が `evaluateProjectAccess` で見る）。`computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE` を export
 - 2.1：ConnectorGuard（connector-guard.ts、`CONNECTOR_TOOL_PERMISSIONS` 11 件）は写真 1 枚ごとに `authorize` する（get_survey_photos は ID ごとに呼ぶ）。論理削除された見積依頼は guard では拒まない（設計どおり）。6.2 は `EstimateRequestNotFoundError` を NOT_FOUND に替える（替えないと INTERNAL・再試行可になる）
+- 3.2：`ConnectorDeps` は `{ nodeEnv, tools, prisma }`（app.ts は今 `tools: []`、7 で表を渡す）。step-up の挑戦は `scope="read write"`（同意は読み取りが必須のため。判定は write の有無）。入力の検査は design 511 のとおり SDK が `inputSchema` で行い、誤りは `Input validation error: …<path>: <message>` で返るので、4〜6 の各スキーマは日本語の message を持たせる。主体は AuthInfo を鍵の WeakMap で渡す。試験の手助けは backend/src/__tests__/integration/connector-mcp-client.ts（同意の流れでトークンを得て SSE を読む）
