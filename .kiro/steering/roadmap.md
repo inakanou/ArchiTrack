@@ -108,6 +108,20 @@
 - 未決の点:
   - ArchiBench の回答の数量表の行のキー（quantityRowKey）の書き方が 2 通りあり、その一方は GlobalId を含み、2026-11-08 の決定（行の同一性は行のキーで持ち、GlobalId の組は追跡用の別の欄）とぶつかる。quantity-table-generation の拡張の要件の前に、ArchiBench#9 で決める
 
+## 2026-11-27 の決定（ArchiBench#9）
+
+- ArchiBench の回答（2026-11-17 の未決の点への答え。2 通りに見えた書き方は同じ一つの形だった）:
+  - 行のキーの文字の形は `<分類キー>|<GlobalId のカンマ並び>|<区別>` の一つ。区切りは半角の `|`
+  - 数量書（数量表）の行と、受領見積が指す行では、GlobalId の部分はいつも空（例：`WK-…||摘要=W1800×H2000`）。GlobalId の部分を使うのは数量計算書の行だけで、受領見積の `quantityRowKey` では送らない。行の同一性は分類キー＋区別で持ち、GlobalId の組は追跡用の別の欄とする 2026-11-08 の決定と合う
+- 扱いの取り決め（ArchiBench のお願いを受けた。ArchiBench#9 で理解を返した）:
+  - ArchiTrack は行のキーを中身に意味を持たない識別子として扱う。中身を解かず、正規化（NFKC・前後の空白の除去など）もせず、文字の完全一致で比べる。正規化は ArchiBench がキーを作るときに行う
+  - 上限は 1000 字（UTF-16 の単位）。今の受領見積の明細行の検査（上限だけを確かめ、空の文字だけを値なしにする）は、この取り決めに合う
+  - 固定するのは区切りの `|` と三つの部分という形だけ。区別の中身の書き方は ArchiBench の数量書の版に結び付く。変えるときの旧いキーからの読み替えは ArchiBench が持ち、ArchiTrack はキーを作り直さない
+  - quantity-table-generation の拡張の数量表の行のキーも、同じ形・同じ扱いにする。claude-connector の要件にも入れる
+- 変わらない点（ArchiBench の運用）:
+  - 読取の確認は、claude-connector に経路 `ARCHIBENCH` の入口ができるまで `UNCONFIRMED` で送る
+  - 正の端数調整の行は、ArchiBench が送り始めを知らせるまで送らない
+
 ## Existing Spec Updates
 
 - [x] estimate-request -- 受領見積の見積依頼を任意にし（14.1 の改訂）、明細行に区分（諸経費・交通費・産廃・値引き・法定福利費・別途）・条件・換算・分類キー・数量表の行のキー、受領見積に案件の条件・参考の印・読取の確認・採否・業者名（文字）・原本の指紋（sha256）・見積の区別を持たせ、指紋と区別で二重登録を検出する。同じ回に IPA の是正項目（5.5）も行う。Dependencies: IPA の user-authentication の完了
@@ -132,7 +146,7 @@
 - [ ] 調査写真を Blender 側（PC）で使うための取得手順（期限付き URL を PC 側の Python から取りに行く）。Dependencies: claude-connector
 - [ ] ArchiBench の architrack-exchange の写しを、ArchiTrack の spec で決まった形（受領見積は estimate-request、数量表・見積・工程表は submission-intake）に合わせて 1.0 にする。Dependencies: estimate-request の拡張、submission-intake
 - [x] ArchiBench 側に 1 回限りのアップロード先の利用（#869 の「直接つながない」の例外）の了承を得る（2026-11-17 に条件付きで了承。ArchiBench#9）。Dependencies: none（claude-connector の要件の前に）
-- [ ] ArchiBench#9 の数量表の行のキー（quantityRowKey）の書き方を 1 つに決める（2026-11-17 の未決の点）。Dependencies: none（quantity-table-generation の拡張の要件の前に）
+- [x] ArchiBench#9 の数量表の行のキー（quantityRowKey）の書き方を 1 つに決める（2026-11-17 の未決の点）。Dependencies: none（quantity-table-generation の拡張の要件の前に）（完了。2026-11-27 に決まった。下の「2026-11-27 の決定」）
 
 ## 実施順（本計画と IPA の是正の合わせた順）
 
