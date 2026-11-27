@@ -60,7 +60,7 @@
   - _Boundary: ConnectorContext, ToolDefinition の型_
   - _Requirements: 3.4, 3.6_
 
-- [ ] 1.7 (P) connector の設定の解決を作る
+- [x] 1.7 (P) connector の設定の解決を作る
   - 外部アプリの資源の URL から公開の origin・許可するホスト名・認可サーバーを作る
   - 本番（NODE_ENV=production）で origin が https でなければ起動を止める
   - 本番で http の設定なら起動が止まり、試験の環境では http でも起動することを単体の試験で確かめた状態になる
@@ -388,3 +388,4 @@
 - 1.1：`npm run test:unit -- <path>` は単体の全件を流す。1 ファイルは `npm --prefix backend exec -- vitest run --root backend <path>` で流す
 - 1.4：`recordPermissionCheckFailure(actorId, perm, ip, ua, prismaClient?, { externalClientId })` は異常の観測（`observeSecurityAnomaly` の permission_denied）を呼ばない。ConnectorGuard（2.1）は観測を自分で呼ぶ。`recordProjectScopeDenied` は内部で scope_denied の観測を呼ぶ。ip・userAgent は string なので、null は `'unknown'` に替えて渡す
 - 1.6：`ResultBudget`・`RunToolDeps` の型は `backend/src/connector/connector.types.ts` にある（依存の向き types → budget → tools のため）。2.2 の result-budget.ts と 2.6 の run-tool.ts はここから import して実装し、書き直さない。`toAuditRequestContext` は既存の RequestContext に合わせて ip と userAgent だけを写す
+- 1.7：https を求めるのは NODE_ENV が development と test 以外のすべて（空・未設定を含む。client-registry の NON_PRODUCTION_ENVS と同じ）。`allowedHosts` は Host の検査用の資源のホスト名だけで、Origin の検査の一覧（claude.ai・claude.com を足す）は 3.1・3.2 が作る
