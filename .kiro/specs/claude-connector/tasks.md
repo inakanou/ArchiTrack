@@ -52,7 +52,7 @@
   - _Boundary: ReceivedQuotationService, estimate-request-project-scope.middleware, audit-log.types（受領見積書の出所と metadata）_
   - _Requirements: 2.5, 3.2, 11.2, 11.4_
 
-- [ ] 1.6 connector の呼び出しの文脈と結果・エラー・操作の定義の型を作る
+- [x] 1.6 connector の呼び出しの文脈と結果・エラー・操作の定義の型を作る
   - 呼び出しの文脈（主体と要求の情報）、結果とエラーの型、操作の定義と登録済みの操作の型を作る（関数の実装は 2.6）
   - 要求の情報から、既存の出力の記録と閲覧範囲の外の記録へ渡す形への変換を作る
   - 2 つの変換が、要求の ID・方法・経路・送信元・利用者の端末の情報を正しく写し、欠けた値を既定の形にすることを単体の試験で確かめた状態になる
@@ -387,3 +387,4 @@
 - 1.1：MCP SDK は server 2.4.0・node 2.1.2・express 2.0.2 を固定。`legacy: 'stateless'` の 2025 年代の要求には、`responseMode: 'json'` でも SSE（`text/event-stream` の `message` 1 件）で返る（`responseMode` は 2026-07-28 の要求だけに効き、legacy を JSON にするオプションは無い）。/mcp の試験の手助けは SSE を読む
 - 1.1：`npm run test:unit -- <path>` は単体の全件を流す。1 ファイルは `npm --prefix backend exec -- vitest run --root backend <path>` で流す
 - 1.4：`recordPermissionCheckFailure(actorId, perm, ip, ua, prismaClient?, { externalClientId })` は異常の観測（`observeSecurityAnomaly` の permission_denied）を呼ばない。ConnectorGuard（2.1）は観測を自分で呼ぶ。`recordProjectScopeDenied` は内部で scope_denied の観測を呼ぶ。ip・userAgent は string なので、null は `'unknown'` に替えて渡す
+- 1.6：`ResultBudget`・`RunToolDeps` の型は `backend/src/connector/connector.types.ts` にある（依存の向き types → budget → tools のため）。2.2 の result-budget.ts と 2.6 の run-tool.ts はここから import して実装し、書き直さない。`toAuditRequestContext` は既存の RequestContext に合わせて ip と userAgent だけを写す
