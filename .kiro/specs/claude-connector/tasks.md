@@ -69,7 +69,7 @@
 
 - [ ] 2. 共通の手順：判定・大きさ・エラー・注釈・写真
 
-- [ ] 2.1 (P) 要求に依存しない許可の判定を作る
+- [x] 2.1 (P) 要求に依存しない許可の判定を作る
   - 操作と権限の対応のとおりに、毎回権限を確かめる。無ければ権限の拒否として記録し（外部アプリつき）、権限の拒否の観測を流し、「権限が無い」のエラーにする
   - 案件の閲覧範囲を確かめ、範囲外は記録して「存在しない」と同じエラーにする。一覧の操作のための閲覧範囲の絞り込みの条件も返す
   - 子（現場調査・写真・見積依頼・受領見積書）の実際の案件を解決して指定の親と比べ、食い違えば「存在しない」にする（実際の案件が範囲外のときだけ記録）。論理削除された現場調査も「存在しない」にする
@@ -396,3 +396,4 @@
 - 2.6：`runTool` と `defineTool` は backend/src/connector/run-tool.ts にある（design の 132 行の connector.types.ts ではない。循環の import を避けるため）。読み取りの操作が `export: null` を返すと INTERNAL でデータを返さない。失敗のログには userId を足す。service の 404・409 は INTERNAL のままなので、各操作（4.x〜6.x）が必要なら自分で替える
 - 3.1：`mountConnector(app, mounted, deps)` は backend/src/connector/mount-connector.ts。`ConnectorDeps` は今 `{ nodeEnv }` だけで、3.2 が操作の一覧、5.3 がアップロードの部品を足す。`MountedExternalAppOAuth` に `issuer` を足した（oauth/provider.ts）。app.ts 全体の起動では client-registry が先に http を拒むので、connector の設定の誤りは mountConnector の直の呼び出しで確かめる
 - 1.5：`QuotationOrigin` の archibench は `externalClientId` を持ち、作成の監査 metadata に `{source:'claude_connector', externalClientId}` を残す（本番で archibench の出所を作るのは connector だけ）。`countSharedOriginals(…)` は二重登録の判定と同じ条件（private `sharedOriginalWhere`）。`findProjectIdOfReceivedQuotation(prisma, id)` は estimate-request-project-scope.middleware.ts にあり、案件の論理削除は見ない（ConnectorGuard が `evaluateProjectAccess` で見る）。`computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE` を export
+- 2.1：ConnectorGuard（connector-guard.ts、`CONNECTOR_TOOL_PERMISSIONS` 11 件）は写真 1 枚ごとに `authorize` する（get_survey_photos は ID ごとに呼ぶ）。論理削除された見積依頼は guard では拒まない（設計どおり）。6.2 は `EstimateRequestNotFoundError` を NOT_FOUND に替える（替えないと INTERNAL・再試行可になる）
