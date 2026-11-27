@@ -277,3 +277,42 @@ _2026-11-27、`/kiro-validate-gap claude-connector`。対象は requirements.md�
 - Claude の実機の挙動（429、画像、Origin）：公開の環境で、利用者の操作で確かめる（user-authentication タスク70.2 の前例）
 - 判定の二重化：ConnectorGuard の試験で、画面の経路と同じ範囲内・範囲外の利用者を使う
 - estimate-request タスク127 が先に要る：tasks で、受領見積書の登録の操作の前に置く
+
+---
+
+# 設計のレビューを受けた見直し（2026-11-27、`/kiro-validate-design` の NO-GO を受けて）
+
+## Railway のエッジの上限（利用者の指摘「短時間で多量のリクエストを受けると一定期間拒否する」）
+- **Sources Consulted**: https://docs.railway.com/networking/public-networking/specs-and-limits 、https://docs.railway.com/networking/waf 。コミュニティの報告（station.railway.com の 429 の事例）は、取得できず未確認
+- **Findings**（公式）:
+  - 1 ドメインあたり毎秒約 11,000 要求、1 接続あたり 10,000 要求（"This information is subject to change at any time."）
+  - HTTP の要求は、データが流れ続ければ最長 15 分。無通信 5 分で切れる。本文は 5 分以内に上げ終える
+  - Under Attack Mode の間は "Non-browser traffic is blocked"。API だけのドメインでは全ての要求が止まる。常時の防御ではなく、攻撃の最中の手段
+  - 公式の資料に、短い時間の自動の拒否の値は無い
+- **Implications**:
+  - 要求の数を減らす設計にする：写真を 10 枚まで、原寸の URL を 50 枚までまとめて返す。一覧は 50 件。詳細に注釈の要約を含める
+  - 原寸の取り出しは R2 へ直接行かせる（Railway を通らない）
+  - 再試行の案内を、エラーの文に入れる
+  - Under Attack Mode の間は connector が使えないことを、運用の手引きに書く
+
+## レビューの指摘への対応
+| 指摘 | 対応 |
+|------|------|
+| トークンを経路に置くと、Sentry の route・エラーの instance・nginx の error_log に残る | `PUT /connector-uploads/:slotId` に `Authorization: Bearer` で送る形に替えた。クエリにも置かない |
+| nginx の本文の既定 1MB、認証の前の本文の読み込み | location ごとの上限（4m・11m）、JSON の 413、本文を読む前の照合（IP の回数制限・トークン・Content-Length・種類・状態の変更） |
+| 出力の記録が大きさの調整の前 | 順序を「実行→大きさ→記録」に替えた。件数は固定のページ（50）で作り直さない |
+| 型・スキーマ・拒否の記録・監査画面・受領見積書の読み取り・原寸の URL の論理削除・API の表・発行の時点の種類・後始末と CLAIMED・タスク127 | design.md の該当の節に反映した |
+
+## 利用者の判断（2026-11-27）
+- 急増の検知の閾値は、既定（1 時間に 50 件）で始める。staging の実機の確認で普段の作業の記録の件数を数え、足りなければ本番だけ `SECURITY_ALERT_DATA_EXPORT_THRESHOLD` を上げる
+  - 採らなかった案：Claude 経由を別に数える（要件3.5 の改訂が要り、検知の穴になる）
+
+## 再レビュー（2 回目・3 回目）の対応
+- 2 回目の NO-GO
+  - 指摘：コメントと注釈の文字が上限の計算に入っていなかった
+  - 対応：欄の大きさが限られない結果を、1 件ずつ測って予算（145,000 文字）まで詰める形にした。注釈には上限を置いた（1 欄 500 字・50 件・合計 5,000 字）。JSON は `content` の 1 か所だけに入れる
+- 3 回目の NO-GO
+  - 指摘：受領見積書の明細行に、件数の上限も続きも無かった
+  - 対応：明細行も予算まで詰め、`cursor` で続ける。1 件の文字の欄は 2,000 字で切る（DB に上限の無い名称・規格・単位・備考を含む）
+  - あわせて直した点：続きの手掛かりに操作の名前と対象の鍵を入れた。50 の倍数でない offset を拒む。並びのキーを操作ごとに書いた
+- 案件の概要は 5,000 字が上限（`backend/src/schemas/project.schema.ts:199`）なので、詳細の 1 件に収まる

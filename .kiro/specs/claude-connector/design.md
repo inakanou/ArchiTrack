@@ -36,9 +36,9 @@
 - 操作ごとの許可の判定（権限→閲覧範囲→親の一致）と、その拒否の記録の呼び出し
 - 操作ごとの出力の記録の呼び出しと、connector の出力の種別（`connector_*`）
 - 結果の大きさの上限・ページ送りの手掛かり・操作のエラーの形
-- 1 回限りのアップロード先（表 `connector_upload_slots`、受け口 `/connector-uploads/:token`、後始末の定期処理）と、監査の種別 `CONNECTOR_UPLOAD_ISSUED`
+- 1 回限りのアップロード先（表 `connector_upload_slots`、受け口 `PUT /connector-uploads/:slotId`、後始末の定期処理）と、監査の種別 `CONNECTOR_UPLOAD_ISSUED`
 - 注釈の内容の文字への変換、写真の縮小
-- nginx の `/mcp`・`/.well-known/oauth-protected-resource/mcp`・`/connector-uploads/` の振り分け
+- nginx の `/mcp`・`/.well-known/oauth-protected-resource/mcp`・`/connector-uploads/` の振り分けと、それぞれの本文の上限
 
 ### Out of Boundary
 - トークンの検証・範囲の確認・回数制限（`createExternalAppAuth().protect()`。user-authentication）
@@ -52,8 +52,8 @@
 - user-authentication：`MountedExternalAppOAuth`（`externalAppAuth`・`clientRegistry`・`resourceUrl`）、`getExternalAppPrincipal`、`getSharedRBACService().hasPermission`、`getSharedProjectScopeService()`、`recordProjectScopeDenied`、`recordPermissionCheckFailure`（export を足す）、`observeSecurityAnomaly`、`ExportAuditService`、`AuditLogService`
 - project-management：`ProjectService.getProjects`・`getProject`・`getRelatedCounts`
 - site-survey：`SiteSurveyService.findByProjectId`・`findById`、`ImageListService.findBySurveyId`、`AnnotationService.findByImageId`、`SignedUrlService.getSignedUrlWithValidation`、`findProjectIdOfSurvey`・`findProjectIdOfImage`、`ImageProcessorService`
-- unit-price-ledger：`SimilarPriceService.search`、`similarPriceQuerySchema`
-- estimate-request：`ReceivedQuotationService.create`・`findByProjectId`・`findById`・`countSharedOriginals`（足す）、`computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE`（export を足す）、`lineItemSchema` と受領見積書の作成のスキーマ
+- unit-price-ledger：`SimilarPriceService.search`、`SimilarPriceQuery` の型（入力のスキーマは connector が JSON 向けに持つ）
+- estimate-request：`ReceivedQuotationService.create`・`findByProjectId`・`findById`・`countSharedOriginals`（足す）、`findProjectIdOfEstimateRequest`、`findProjectIdOfReceivedQuotation`（足す）、`computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE`（export を足す）、明細行と台帳の欄の上限の値（`LINE_ITEM_FIELD_LIMITS` など）
 - 共通：`getStorageProvider()`、`ScheduledJobDefinition`、Prisma、logger
 - **依存の向き**：types → schemas → guard・budget・annotation → tools → server → routes → app.ts。connector の層は業務のサービスを呼ぶが、業務のサービスは connector を import しない。tools は Express の `Request` を受けず、`ConnectorCallContext` だけを受ける
 
@@ -129,7 +129,7 @@ graph TB
 ### Directory Structure
 ```
 backend/src/connector/
-├── connector.types.ts              # ConnectorCallContext・ToolDefinition・ToolOutcome・ConnectorError の型
+├── connector.types.ts              # ConnectorCallContext・ConnectorRequestInfo・ToolDefinition・defineTool・ToolOutcome・ConnectorError の型
 ├── connector-config.ts             # OAUTH_RESOURCE_URL から公開の origin・許可するホストを作り、本番の https を検査（9.3, 9.11）
 ├── mount-connector.ts              # app.ts から呼ぶ。/mcp・PRM・受け口を載せる（1.1, 1.6）
 ├── protected-resource-metadata.ts  # PRM の本文（1.2）
@@ -142,13 +142,13 @@ backend/src/connector/
 ├── photo-renderer.ts               # 注釈付きの縮小画像・原画像の縮小・上限に収まらないときの外し（6.3, 6.5-6.7）
 ├── tools/
 │   ├── project-tools.ts            # list_projects, get_project（5.*）
-│   ├── site-survey-tools.ts        # list_site_surveys, get_site_survey, get_survey_photo, get_survey_photo_original_url（6.*, 7.*）
+│   ├── site-survey-tools.ts        # list_site_surveys, get_site_survey, get_survey_photos, get_survey_photo_original_urls（6.*, 7.*）
 │   ├── similar-price-tools.ts      # search_similar_prices（8.*）
 │   ├── received-quotation-tools.ts # list_received_quotations, get_received_quotation, register_received_quotation（10.*, 11.*）
 │   └── upload-tools.ts             # create_upload_slot（9.1, 9.2, 9.8）
 ├── upload/
 │   ├── upload-slot.service.ts      # 発行・受け取り・使用の取得と戻し・持ち主の判定（9.*, 10.2, 10.3）
-│   ├── upload.routes.ts            # PUT /connector-uploads/:token（9.4-9.7）
+│   ├── upload.routes.ts            # PUT /connector-uploads/:slotId（本文を読む前の照合、送信元 IP ごとの回数制限。9.4-9.7）
 │   └── upload-cleanup.job.ts       # 発行から 1 時間を過ぎたものの後始末（9.9）
 └── schemas/
     └── connector-tool.schemas.ts   # 各操作の入力の zod スキーマ（既存の業務のスキーマを組み合わせる）
@@ -162,14 +162,20 @@ backend/prisma/migrations/<timestamp>_connector_upload_slots/migration.sql
 - `backend/src/jobs/scheduled-job-runner.ts` — `createScheduledJobDefinitions` に `connector-upload-cleanup` を足す
 - `backend/src/services/export-audit.service.ts` — `EXPORT_KINDS` に `connector_*` の 9 種を足し、案件の無い種別（`connector_project_list`・`connector_similar_prices`）を `PROJECTLESS_EXPORT_KINDS` に足す
 - `backend/src/types/audit-log.types.ts` — `CONNECTOR_UPLOAD_ISSUED` を足す
-- `backend/src/middleware/authorize.middleware.ts` — `recordPermissionCheckFailure` を export する
+- `backend/src/middleware/authorize.middleware.ts` — `recordPermissionCheckFailure` を export し、metadata に足す `externalClientId` を任意の引数で受ける
+- `backend/src/services/project-scope-denial.service.ts` — `recordProjectScopeDenied` の context に任意の `externalClientId` を足し、監査の metadata に残す（3.4, 3.7）
+- `backend/src/middleware/estimate-request-project-scope.middleware.ts` — `findProjectIdOfReceivedQuotation(prisma, id)` を足す。受領見積書の `projectId`、無ければ見積依頼の案件を返し、受領見積書か見積依頼が論理削除されていれば null を返す
 - `backend/src/services/received-quotation.service.ts`
   - `QuotationOrigin` の `archibench` に `externalClientId` を足し、作成の監査ログの metadata に残す（3.2）
   - `countSharedOriginals(quotation)` を足す（11.2）
   - `computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE` を export する
-- `backend/src/routes/audit-log.routes.ts` — 一覧の応答で、metadata の `externalClientId`・`clientId` から外部アプリの表示名を `externalAppName` として添える（3.7）
-- `frontend/src/utils/audit-log-actions.ts` — 詳細の欄に `externalAppName`（外部アプリ）を足し、`CONNECTOR_UPLOAD_ISSUED` と `connector_*` の表示名を足す
-- `frontend/nginx.conf` — `= /mcp`、`= /.well-known/oauth-protected-resource/mcp`、`^~ /connector-uploads/` を足す
+- `backend/src/routes/audit-log.routes.ts` — 単体のルーターを `createAuditLogRoutes(deps: { resolveExternalAppName?: (clientId: string) => string | null })` に替え、今の default export は resolver なしの呼び出しで残す。一覧の応答で、metadata の `externalClientId`・`clientId` から外部アプリの表示名を `externalAppName` として添える（3.7）
+- `backend/src/app.ts`（監査ログ）— 外部アプリの設定が有効なら `createAuditLogRoutes({ resolveExternalAppName })` で載せる。無効なら resolver なしで載せる
+- `frontend/src/utils/audit-log-actions.ts` — 詳細の「外部アプリ」の欄を 1 つにし、`externalAppName` があれば「名称（clientId）」、無ければ `clientId` または `externalClientId` を出す。`CONNECTOR_UPLOAD_ISSUED` と `connector_*` の表示名を足す
+- `frontend/nginx.conf` — 3 つの location を足す。どれも既存と同じ `$request_uri` の文字の検査と、JSON の 413（`@api_payload_too_large` と同じ形）を置く
+  - `= /mcp`：`client_max_body_size 4m`、`proxy_set_header Host $host`
+  - `= /.well-known/oauth-protected-resource/mcp`：本文なし
+  - `~ "^/connector-uploads/[0-9a-f-]{36}$"`（波括弧を含むので引用符で囲む）：`client_max_body_size 11m`、`proxy_request_buffering off`
 - `backend/.env.example`・`docs/` — 新しい環境変数は無い。`OAUTH_RESOURCE_URL` が `/mcp` の窓口とアップロード先の origin を決めることを書く
 
 ## System Flows
@@ -197,13 +203,13 @@ sequenceDiagram
     G-->>R: allowed or forbidden or not found
     R->>S: call service
     S-->>R: data
-    R->>E: record export
-    R->>R: budget and format
+    R->>R: fit to budget
+    R->>E: record export of returned items
     R-->>C: result or isError
 ```
 
 - 書き込みの範囲の不足は、SDK の `scopeChallenge: requireScopes('write')` で操作の前に HTTP 403 `insufficient_scope` を返す。Claude はこれで再同意を促す（2.2）
-- 出力の記録が失敗したときは結果を返さない（記録の無い出力をしない。site-survey 39.7 と同じ順）
+- 出力の記録は、大きさに合わせた後の、実際に返すデータの件数と ID で行う。記録が失敗したときは結果を返さない（記録の無い出力をしない。site-survey 39.7 と同じ順）
 
 ### 原本の受け渡しと登録
 
@@ -217,8 +223,8 @@ sequenceDiagram
     C->>T: create upload slot
     T->>U: issue
     U-->>C: upload url and slot id
-    C->>L: pass url
-    L->>U: PUT file
+    C->>L: pass url and token
+    L->>U: PUT file with bearer token
     U-->>L: sha256 and size
     C->>T: register received quotation with slot id
     T->>U: claim slot
@@ -233,7 +239,7 @@ sequenceDiagram
 - 受け取りは `ISSUED` かつ期限の前だけ、条件つきの更新で 1 回に限る
 - 登録は `UPLOADED` を `CLAIMED` に変えてから行う。失敗したら `UPLOADED` に戻し、Claude が入力を直して同じ識別子で登録をやり直せる
 - 成功したら `CONSUMED` にし、仮置きのファイルを消す
-- 発行から 1 時間を過ぎた行と仮置きのファイルは、状態にかかわらず後始末の定期処理が消す
+- 発行から 1 時間を過ぎた行と仮置きのファイルは、後始末の定期処理が消す。`CLAIMED` の行は、`claimedAt` から 5 分の間は消さない（登録の途中で消さない）
 
 ## Requirements Traceability
 
@@ -250,7 +256,7 @@ sequenceDiagram
 | 2.4, 2.5 | 範囲外と親の食い違いを存在しないと同じに | ConnectorGuard | `NOT_FOUND` | 操作の呼び出し |
 | 3.1, 3.5 | 読み取りの出力の記録と急増の検知 | runTool, ExportAuditService | `connector_*` | 操作の呼び出し |
 | 3.2 | 書き込みの監査に外部アプリ | ReceivedQuotationTools, ReceivedQuotationService | `origin.externalClientId` | 原本の受け渡しと登録 |
-| 3.3 | URL とアップロード先の発行の記録 | SiteSurveyTools, UploadSlotService | `connector_original_image_url`, `CONNECTOR_UPLOAD_ISSUED` | - |
+| 3.3 | URL とアップロード先の発行の記録 | SiteSurveyTools, UploadSlotService | `connector_original_image_urls`, `CONNECTOR_UPLOAD_ISSUED` | - |
 | 3.4 | 拒否の記録 | ConnectorGuard | `recordProjectScopeDenied`, `recordPermissionCheckFailure` | 操作の呼び出し |
 | 3.6 | 値を記録に出さない | ToolErrors, UploadRoutes, nginx | - | - |
 | 3.7 | 監査ログの画面の外部アプリ | audit-log.routes, audit-log-actions | `externalAppName` | - |
@@ -259,12 +265,12 @@ sequenceDiagram
 | 4.4 | 回数の超過 | mountConnector（`protect` を使う） | 429 Retry-After | 操作の呼び出し |
 | 5.1, 5.2, 5.3 | 案件の一覧と詳細 | ProjectTools | list_projects, get_project | - |
 | 6.1, 6.2 | 現場調査の一覧と詳細 | SiteSurveyTools | list_site_surveys, get_site_survey | - |
-| 6.3, 6.4, 6.5, 6.6, 6.7 | 写真・注釈・部分的な成功 | SiteSurveyTools, PhotoRenderer, AnnotationSummary | get_survey_photo | - |
-| 7.1, 7.2, 7.3, 7.4, 7.5 | 原寸の期限付き URL | SiteSurveyTools（`SignedUrlService` を使う） | get_survey_photo_original_url | - |
+| 6.3, 6.4, 6.5, 6.6, 6.7 | 写真・注釈・部分的な成功 | SiteSurveyTools, PhotoRenderer, AnnotationSummary | get_survey_photos | - |
+| 7.1, 7.2, 7.3, 7.4, 7.5 | 原寸の期限付き URL | SiteSurveyTools（`SignedUrlService` を使う） | get_survey_photo_original_urls | - |
 | 8.1, 8.2, 8.3, 8.4 | 似た単価 | SimilarPriceTools（`SimilarPriceService` を使う） | search_similar_prices | - |
 | 9.1, 9.2, 9.8 | アップロード先の発行 | UploadTools, UploadSlotService | create_upload_slot | 原本の受け渡しと登録 |
 | 9.3, 9.11 | 本番の https | ConnectorConfig | `resolveConnectorConfig` | - |
-| 9.4, 9.5, 9.6, 9.7 | 受け取り | UploadRoutes, UploadSlotService | PUT /connector-uploads/:token | 原本の受け渡しと登録 |
+| 9.4, 9.5, 9.6, 9.7 | 受け取り | UploadRoutes, UploadSlotService | PUT /connector-uploads/:slotId | 原本の受け渡しと登録 |
 | 9.9 | 後始末 | UploadCleanupJob | `connector-upload-cleanup` | - |
 | 9.10 | 持ち主の判定 | UploadSlotService | `claim` | - |
 | 10.1, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11 | 受領見積書の登録 | ReceivedQuotationTools（`ReceivedQuotationService.create` を使う） | register_received_quotation | 原本の受け渡しと登録 |
@@ -302,15 +308,29 @@ sequenceDiagram
 ```typescript
 import type { ExternalAppPrincipal, ExternalAppScope } from '../oauth/oauth.types.js';
 import type { ExportKind } from '../services/export-audit.service.js';
-import type { RequestContext } from '../types/request-context.js';
+import type { RequestContext } from '../types/auth.types.js'; // { ipAddress, userAgent }
+import type { ProjectScopeDenialContext } from '../services/project-scope-denial.service.js';
 import type { ZodType } from 'zod';
 
-/** 操作に渡す呼び出しの文脈。Express の Request は渡さない */
+/** mountConnector が Express の要求から 1 回だけ作る。tools は Request を受けない */
+export interface ConnectorRequestInfo {
+  readonly requestId: string | null;
+  readonly method: string;
+  readonly path: '/mcp'; // クエリは持たない
+  readonly ipAddress: string | null;
+  readonly userAgent: string | null;
+}
+
+/** 操作に渡す呼び出しの文脈 */
 export interface ConnectorCallContext {
   readonly principal: ExternalAppPrincipal;
-  readonly request: RequestContext; // requestId・method・path・ipAddress・userAgent
+  readonly request: ConnectorRequestInfo;
   readonly now: Date;
 }
+
+/** 既存の記録の部品へ渡す形への変換（connector.types.ts に置く純関数） */
+export function toAuditRequestContext(info: ConnectorRequestInfo): RequestContext;
+export function toScopeDenialContext(info: ConnectorRequestInfo): ProjectScopeDenialContext;
 
 export type ConnectorErrorCode =
   | 'NOT_FOUND'
@@ -324,6 +344,7 @@ export type ConnectorErrorCode =
 export interface ConnectorError {
   readonly code: ConnectorErrorCode;
   readonly message: string; // Claude が読む日本語の文。内部の詳細・トークン・URL を含めない
+  readonly retryable: boolean; // 同じ入力で再試行して結果が変わりうるか（INTERNAL だけ true）
   readonly fields?: ReadonlyArray<{ readonly path: string; readonly reason: string }>;
   readonly existingId?: string; // DUPLICATE_ORIGINAL のときだけ
 }
@@ -331,7 +352,7 @@ export interface ConnectorError {
 export interface ExportRecord {
   readonly kind: ExportKind;
   readonly projectId: string | null;
-  readonly targetIds: readonly string[];
+  readonly targetIds: readonly string[]; // ExportAuditService.record へは複写（[...targetIds]）して渡す
   readonly itemCount: number;
 }
 
@@ -353,6 +374,17 @@ export interface ToolDefinition<I, O> {
   readonly annotations: { readonly readOnlyHint: boolean; readonly destructiveHint: false; readonly idempotentHint: boolean; readonly openWorldHint: false };
   execute(input: I, ctx: ConnectorCallContext): Promise<ToolOutcome<O>>;
 }
+
+/** 型引数を保ったまま定義し、表には消去した形で収める（any を使わない） */
+export interface RegisteredTool {
+  readonly name: string;
+  readonly scope: ExternalAppScope;
+  readonly inputSchema: ZodType<unknown>;
+  readonly meta: Pick<ToolDefinition<unknown, unknown>, 'title' | 'description' | 'annotations'>;
+  run(rawInput: unknown, ctx: ConnectorCallContext, deps: RunToolDeps): Promise<CallToolResult>; // inputSchema.parse の後に runTool<I,O> を呼ぶ
+}
+export function defineTool<I, O>(def: ToolDefinition<I, O>): RegisteredTool;
+export const TOOL_DEFINITIONS: readonly RegisteredTool[]; // 11 件
 ```
 
 #### runTool
@@ -364,14 +396,15 @@ export interface ToolDefinition<I, O> {
 
 **Responsibilities & Constraints**
 - 手順：
-  1. `execute` を呼ぶ
-  2. 成功で `export` があれば、`ExportAuditService.record(principal.userId, {...export, externalClientId: principal.clientId}, ctx.request)` を呼ぶ
-  3. 記録が `PROJECT_OUT_OF_SCOPE` なら `NOT_FOUND` に、`RECORD_FAILED` なら `INTERNAL` に替え、データを返さない
-  4. `ResultBudget.fit` で上限を確かめる
-  5. MCP の結果（`content` の文字は JSON、画像は image の塊、`structuredContent` にデータ）に組み立てる
+  1. `execute` を呼ぶ。操作は、件数を固定した 1 ページ（または画像の予算）の分だけを作る
+  2. `ResultBudget.measure` で上限（150,000 文字）を確かめる。超えれば `RESULT_TOO_LARGE` にし、出力の記録をしない
+  3. 成功で `export` があれば、実際に返すデータの件数と ID で `ExportAuditService.record(principal.userId, {...export, externalClientId: principal.clientId}, toAuditRequestContext(ctx.request))` を呼ぶ
+  4. 記録が `PROJECT_OUT_OF_SCOPE` なら `NOT_FOUND` に、`RECORD_FAILED` なら `INTERNAL` に替え、データを返さない
+  5. MCP の結果（`content` の text の塊に JSON、画像は image の塊）に組み立てる。`structuredContent` と `outputSchema` は使わない（同じ JSON を 2 か所に入れて文字の量を倍にしない）
 - 失敗は `isError: true` の結果にし、`ToolErrors.format` の文だけを返す
 - `execute` が投げた例外は `ToolErrors.fromUnknown` で `INTERNAL` にする。原因は requestId とともに logger に残し、結果に出さない（4.5, 3.6）
-- 読み取りの操作は、必ず `export` を返す（`null` は書き込みの操作だけ）。この不変条件は単体の試験で全ての読み取りの操作に当てる（3.1）
+- 読み取りの操作は、0 件の結果でも必ず `export` を返す（`null` は書き込みの操作だけ）。この不変条件は単体の試験で全ての読み取りの操作に当てる（3.1）
+- 出力の記録は呼び出し 1 回につき 1 件で、`itemCount` に件数を入れる。まとめて返す操作は、要求の数と記録の件数をともに減らす（3.5 の急増の検知の数え方と、Railway の要求の上限への配慮）
 
 ```typescript
 export function runTool<I, O>(def: ToolDefinition<I, O>, input: I, ctx: ConnectorCallContext, deps: RunToolDeps): Promise<CallToolResult>;
@@ -391,15 +424,18 @@ interface RunToolDeps {
 
 **Responsibilities & Constraints**
 - 権限は毎回 `hasPermission(userId, permission)` で確かめる。RBAC のキャッシュは世代で無効化されるため、権限の変更は次の操作から効く（2.6）
-- 権限が無ければ `recordPermissionCheckFailure` と `observeSecurityAnomaly({signal:'permission_denied'})` を呼び、`FORBIDDEN` を返す
-- 閲覧範囲は `evaluateProjectAccess(userId, projectId)` で確かめる。`out_of_scope` なら `recordProjectScopeDenied` を呼び、`not_found` と同じ `NOT_FOUND` を返す（2.4, 3.4）
-- 親の一致：指定の子（現場調査・写真・見積依頼・受領見積書）の実際の案件を解決し、指定の親と食い違えば `NOT_FOUND` を返す。実際の案件が範囲外のときだけ記録する（2.5。user-authentication 39.8 と同じ規則）
+- 権限が無ければ、`recordPermissionCheckFailure`（metadata に `externalClientId`）と `observeSecurityAnomaly({signal:'permission_denied'})` を呼び、`FORBIDDEN` を返す
+- 閲覧範囲は `evaluateProjectAccess(userId, projectId)` で確かめる。`out_of_scope` なら `recordProjectScopeDenied(toScopeDenialContext(...) + externalClientId)` を呼び、`not_found` と同じ `NOT_FOUND` を返す（2.4, 3.4）
+- 親の一致：指定の子の実際の案件を解決し、指定の親と食い違えば `NOT_FOUND` を返す。実際の案件が範囲外のときだけ記録する（2.5。user-authentication 39.8 と同じ規則）
+  - 現場調査は `findProjectIdOfSurvey`、写真は `findProjectIdOfImage` と写真の現場調査の照合で解決する
+  - 見積依頼は `findProjectIdOfEstimateRequest`、受領見積書は `findProjectIdOfReceivedQuotation` で解決する
+  - 現場調査の `deletedAt` も確かめ、論理削除されていれば `NOT_FOUND` にする（`findProjectIdOfImage` と `validateSignedUrlAccess` が見ないため。6.*, 7.4）
 - 操作と権限の対応（2.7）：
 
 | 操作 | 権限 |
 |------|------|
 | list_projects, get_project | `project:read` |
-| list_site_surveys, get_site_survey, get_survey_photo, get_survey_photo_original_url | `site_survey:read` |
+| list_site_surveys, get_site_survey, get_survey_photos, get_survey_photo_original_urls | `site_survey:read` |
 | list_received_quotations, get_received_quotation | `estimate_request:read` |
 | create_upload_slot, register_received_quotation | `estimate_request:update` |
 | search_similar_prices | `estimate:update` |
@@ -431,15 +467,37 @@ export interface ConnectorGuard {
 | Requirements | 4.1, 4.2 |
 
 - 上限：結果の文字（JSON の文字列と画像の base64 の合計）を 150,000 文字とする。Claude の約 15 万文字の上限に、画像も数える保守的な数え方を当てる
-- 一覧の操作は 1 回 20 件までとし、続きがあれば `nextCursor` を返す。`nextCursor` は base64url の `{"v":1,"offset":n}` で、検査に通らない値は `VALIDATION_FAILED` にする
-- 上限を超える一覧は件数を半分にして作り直し、それでも超えれば `RESULT_TOO_LARGE` にする
+- 数え方：`content` の text の文字数と、画像の base64 の文字数の合計を数える。JSON は `content` の 1 か所だけに入れる
+- 上限：150,000 文字。安全の余白を 5,000 文字とり、操作は 145,000 文字に収まるよう詰める
+- 続きの手掛かり：`nextCursor` は base64url の `{"v":1,"tool":<操作の名前>,"key":<対象の ID と絞り込みの条件の SHA-256 の先頭 16 字>,"offset":n}`
+  - 入力の `cursor` で受ける。形が違う、操作の名前か `key` が今の要求と合わない、一覧の操作で offset が 50 の倍数でない、のどれかなら `VALIDATION_FAILED` にする
+  - 並び順は操作ごとに固定し、同点は ID で決める。データが変わらない間は、ページの間で重なりも抜けも作らない。途中でデータが足されたり消されたりしたときの重なりと抜けは許す（offset で送るため。結果に `asOf` の時刻を入れる）
+  - 並びのキー
+    - list_projects：画面の一覧の既定（更新日時の新しい順、ID）
+    - list_site_surveys：調査日の新しい順、ID
+    - get_site_survey と get_survey_photo_original_urls：写真の並び順（`displayOrder`）、ID
+    - list_received_quotations：見積日の新しい順、ID
+    - get_received_quotation の明細行：明細行の並び順、ID
+- 欄の大きさが限られる一覧（list_projects・list_site_surveys・list_received_quotations）
+  - 1 回 50 件。一覧の 1 行の欄の上限から、50 件でも約 75,000 文字に収まる（長い自由記述の欄は一覧に入れない）
+  - サービスが page と limit を持つもの（`getProjects`・`SiteSurveyService.findByProjectId`）は、offset を 50 の倍数に限って page に換算する。全件を返すもの（`ReceivedQuotationService.findByProjectId`）は、固定の並び順のうえでメモリ上で切り出す
+- 欄の大きさが限られない結果（get_site_survey の写真ごとのコメントと注釈、get_survey_photos、get_received_quotation の明細行、search_similar_prices の候補）
+  - 1 件ずつ測って予算まで詰める。入らなかった続きは、`nextCursor`（get_site_survey・get_received_quotation）または `remainingImageIds`（get_survey_photos）で返す
+  - search_similar_prices は候補が最大 20 件（`SIMILAR_PRICE_LIMIT`）で、続きを持たない。詰めて入らなかった候補は返さず、`omittedCount` で数を示す
+  - 1 件の大きさの上限：1 件（写真・明細行・候補）の文字の欄のうち、2,000 字を超えるものは 2,000 字で切り、`truncatedFields` に欄の名前を示す。名称・規格・単位・備考のように DB に長さの上限が無い欄にも当てる。これで 1 件は約 30,000 字（逃がし文字で膨らんでも）以下に収まり、1 件だけで予算を超えることは起きない
+- 出力の記録は詰めた後に、実際に返す件数と ID で行うので、記録と結果は常に一致する
+- `RESULT_TOO_LARGE`（`retryable: false`）は、上の決まりが崩れたときだけの安全網とする
 
 ```typescript
 export interface ResultBudget {
   readonly maxChars: 150_000;
+  readonly targetChars: 145_000;
+  readonly listPageSize: 50;
   measure(text: string, images: readonly ToolImage[]): number;
+  /** 項目を順に測り、予算に入る先頭の部分を返す。続きの offset も返す */
+  pack<T>(items: readonly T[], startOffset: number, measureItem: (item: T) => number, fixedChars: number): { readonly taken: readonly T[]; readonly nextOffset: number | null };
   encodeCursor(offset: number): string;
-  decodeCursor(cursor: string | undefined): Result<number, ConnectorError>;
+  decodeCursor(cursor: string | undefined): Result<number, ConnectorError>; // 既定は 0
 }
 ```
 
@@ -450,12 +508,15 @@ export interface ResultBudget {
 | Intent | エラーの文の作り方と、例外の安全な変換 |
 | Requirements | 3.6, 4.3, 4.5 |
 
-- 入力の検査は、SDK が登録の `inputSchema`（既存の業務のスキーマの日本語の文）で行う。検査に通らないと SDK が `isError` にし、欄の場所と理由を返す（4.3）
+- 入力の検査は、SDK が登録の `inputSchema` で行う。検査に通らないと SDK が `isError` にし、欄の場所と理由を返す（4.3）
+  - スキーマは connector 専用の JSON 向けのもの（`connector-tool.schemas.ts`）で、日本語の文を持つ
+  - 上限の値は既存の業務の定数（`LINE_ITEM_FIELD_LIMITS` など）を使い、`z.preprocess` は使わない（操作の一覧の JSON Schema への変換を崩さないため）
 - 業務のサービスの検査のエラー（`ValidationError`・`ReadingConfirmedAtInvalidError` など）は、`fields` を持つ `VALIDATION_FAILED` に替える
 - 文の決まり：
   - `NOT_FOUND` は「指定したデータは見つかりません」
   - `FORBIDDEN` は「この操作の権限がありません。管理者に権限を確かめてください」
-  - `INTERNAL` は「サーバーの側で失敗しました。何も保存していません。時間をおいてやり直してください」
+  - `INTERNAL` は「サーバーの側で失敗しました。何も保存していません。1 分ほど待ってから一度だけやり直してください」
+- 再試行の案内：`retryable: false` のエラー（入力の誤り・権限・範囲外・二重登録・大きさ）には「同じ入力でやり直しても結果は変わりません」と書き、Claude の無駄な再試行を減らす。回数の超過は HTTP の 429 と `Retry-After` で返る（`protect`）
 - トークン・URL・格納先・SQL の文を結果とログの文に入れない。logger の項目には requestId・操作の名前・エラーの種類だけを置く
 
 ### Connector / Server
@@ -481,6 +542,7 @@ export interface ResultBudget {
 - `ConnectorConfig`：`resourceUrl`（`OAUTH_RESOURCE_URL`）から公開の origin とホスト名を作る
   - `NODE_ENV=production`（本番と staging）で origin が `https:` でなければ、`ConnectorConfigError` を投げて起動を止める（9.11）
   - アップロード先の URL はこの origin から作る（9.3）
+- `protect` の回数制限は、initialize・notifications・tools/list を含むすべての POST を利用者の枠（1 分 120 回）で数える。Claude が会話の初めに送る 2〜3 回はこの枠に入る。まとめて返す操作で、1 回の作業の要求の数を抑える
 
 ```typescript
 export interface ConnectorConfig {
@@ -497,10 +559,10 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
 
 | Method | Endpoint | Request | Response | Errors |
 |--------|----------|---------|----------|--------|
-| POST | /mcp | JSON-RPC（initialize, tools/list, tools/call） | JSON-RPC（`responseMode: 'json'`） | 401, 403 insufficient_scope, 413, 429 |
+| POST | /mcp | JSON-RPC（initialize, tools/list, tools/call） | JSON-RPC（`responseMode: 'json'`） | 400 invalid_request, 401, 403 insufficient_scope, 413, 429, 503 temporarily_unavailable |
 | GET, DELETE | /mcp | - | - | 405（SDK の stateless の既定） |
 | GET | /.well-known/oauth-protected-resource/mcp | - | PRM の本文 | - |
-| PUT | /connector-uploads/:token | ファイルの本文、`Content-Type` | `{slotId, sha256, size}` | 404, 409, 413, 415 |
+| PUT | /connector-uploads/:slotId | ファイルの本文、`Authorization: Bearer <アップロードのトークン>`、`Content-Type`、`Content-Length` | `{slotId, sha256, size}` | 401, 404, 409, 411, 413, 415, 429 |
 
 #### ProtectedResourceMetadata
 
@@ -522,7 +584,7 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
 - `createMcpHandler(factory, { legacy: 'stateless', responseMode: 'json', maxRequestBodySize: 4 MiB })`
   - factory は要求ごとに呼ばれ、主体を閉じ込めた新しいサーバーを返す（1.7。GHSA-jm63-cq47-j5jp の対策）
   - Claude は今 2025 年代のプロトコルで話すため、`legacy: 'stateless'` で受ける
-- 操作の表は `TOOL_DEFINITIONS: readonly ToolDefinition[]`（11 件）。各操作を `registerTool(name, {title, description, inputSchema, annotations, scopeChallenge}, cb)` で登録する
+- 操作の表は `TOOL_DEFINITIONS: readonly RegisteredTool[]`（11 件、`defineTool` で作る）。各操作を `registerTool(name, {title, description, inputSchema, annotations, scopeChallenge}, cb)` で登録する
   - `scopeChallenge` は `scope === 'write'` のときだけ `requireScopes('write')` を付ける（2.2）
   - 読み取りだけの接続にも、書き込みの操作を一覧で示す。呼ぶと 403 の step-up になる
 - 一覧に出す範囲（1.5）：
@@ -536,38 +598,47 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
 
 | 操作 | 範囲 | 入力 | 結果 | 出力の種別 | Req |
 |------|------|------|------|------------|-----|
-| list_projects | read | `search?`, `status?[]`, `cursor?` | 案件の一覧（`ProjectInfo` の基本の欄）、`nextCursor?` | `connector_project_list`（案件なし） | 5.1, 5.3 |
+| list_projects | read | `search?`, `status?[]`, `cursor?` | 案件の一覧（名称・顧客・状態・現場住所・営業担当・工事担当。概要は除く）、1 ページ 50 件、`nextCursor?` | `connector_project_list`（案件なし） | 5.1, 5.3 |
 | get_project | read | `projectId` | 詳細画面の基本の情報（名称・顧客・営業担当・工事担当・現場住所・状態・概要）、現場調査と受領見積書の件数 | `connector_project_detail` | 5.2, 5.3 |
-| list_site_surveys | read | `projectId`, `cursor?` | 現場調査ごとの名称・調査日・写真の枚数 | `connector_site_survey_list` | 6.1 |
-| get_site_survey | read | `projectId`, `siteSurveyId` | 調査の情報、写真ごとの識別子・並び順・コメント（画像なし） | `connector_site_survey_detail` | 6.2 |
-| get_survey_photo | read | `siteSurveyId`, `imageId` | 縮小画像（image の塊）、`annotated`、注釈の要約、コメント、`imageOmitted?` と理由 | `connector_survey_image` | 6.3-6.7 |
-| get_survey_photo_original_url | read | `siteSurveyId`, `imageId` | `url`, `expiresInSeconds: 900` | `connector_original_image_url` | 7.1-7.5, 3.3 |
-| search_similar_prices | read | `similarPriceQuerySchema` | 候補（`SimilarPriceCandidate` のまま。`allocation.unrounded` を含む） | `connector_similar_prices`（案件なし） | 8.1-8.4 |
-| list_received_quotations | read | `projectId`, `cursor?` | 識別子・業者名・見積日・見積の区別・合計・`fileSha256`・読取の確認と経路 | `connector_received_quotation_list` | 11.1, 11.3 |
-| get_received_quotation | read | `projectId`, `receivedQuotationId` | 一覧の欄、明細行、`sharedOriginalCount` | `connector_received_quotation_detail` | 11.2-11.4 |
+| list_site_surveys | read | `projectId`, `cursor?` | 現場調査ごとの名称・調査日・写真の枚数（`imageCount`）、1 回 50 件、`nextCursor?` | `connector_site_survey_list` | 6.1 |
+| get_site_survey | read | `projectId`, `siteSurveyId`, `cursor?` | 調査の情報、写真ごとの識別子・並び順・コメント・注釈の要約（画像なし。1 回 50 枚までを予算まで詰め、続きは `nextCursor`） | `connector_site_survey_detail` | 6.2, 6.4 |
+| get_survey_photos | read | `siteSurveyId`, `imageIds`（1〜10） | 写真ごとの縮小画像（image の塊）、`annotated`、注釈の要約、コメント、`imageOmitted?` と理由。予算に入らなかった ID は `remainingImageIds` | `connector_survey_images` | 6.3-6.7 |
+| get_survey_photo_original_urls | read | `siteSurveyId`, `imageIds?`（1〜50。省略で調査の全写真を並び順に）, `cursor?`（`imageIds` を省いたときだけ） | 写真ごとの `url`、`expiresInSeconds: 900`、1 回 50 枚、`nextCursor?` | `connector_original_image_urls` | 7.1-7.5, 3.3 |
+| search_similar_prices | read | 似た単価の検索の欄（JSON 向けのスキーマ） | 候補（`SimilarPriceCandidate` のまま。`allocation.unrounded` を含む） | `connector_similar_prices`（案件なし） | 8.1-8.4 |
+| list_received_quotations | read | `projectId`, `cursor?` | 識別子・業者名・見積日・見積の区別・合計・`fileSha256`・読取の確認と経路、1 ページ 50 件 | `connector_received_quotation_list` | 11.1, 11.3 |
+| get_received_quotation | read | `projectId`, `receivedQuotationId`, `cursor?` | 一覧の欄、`sharedOriginalCount`、明細行（予算まで詰め、続きは `nextCursor`。2 回目からは明細行だけ） | `connector_received_quotation_detail` | 11.2-11.4 |
 | create_upload_slot | write | `projectId`, `purpose: 'received_quotation_original'`, `fileName`, `contentType` | `slotId`, `uploadUrl`, `expiresAt`, `maxBytes: 10485760`, `method: 'PUT'` | なし（監査 `CONNECTOR_UPLOAD_ISSUED`） | 9.1, 9.2, 9.8, 3.3 |
 | register_received_quotation | write | 下記 | `receivedQuotationId`, `fileSha256`, `readingStatus`, `readingConfirmationRoute`, `sharedOriginalCount` | なし（監査 `RECEIVED_QUOTATION_CREATED`） | 10.* |
 
 **Implementation Notes**
-- list_projects：`getProjects({search, status}, {page, limit:20}, 既定の並び, guard.projectScopeWhere(ctx))`。検索の欄は画面の一覧と同じ（5.1）
+- 要求の数を減らす決まり（Railway は短い時間の多量の要求を拒むことがある）
+  - 写真の画像は 1 回に最大 10 枚、原寸の URL は 1 回に最大 50 枚をまとめて返す
+  - 一覧は 1 ページ 50 件
+  - 現場調査の詳細にコメントと注釈の要約を含め、注釈を読むためだけの呼び出しを要らなくする
+  - 原寸の取り出しは R2（Cloudflare）の署名付き URL へ直接行き、Railway を通らない
+- list_projects：`getProjects({search, status}, {page, limit:50}, 既定の並び, guard.projectScopeWhere(ctx))`。検索の欄は画面の一覧と同じ（5.1）
 - get_project：`guard.authorize('project:read', {kind:'project'})` の後に `getProject` と `getRelatedCounts`。論理削除された案件は `getProject` が見つからないとして扱う（5.3）
-- get_site_survey・get_survey_photo
-  - `findProjectIdOfSurvey` と `findProjectIdOfImage` で親を解決する
-  - 調査の `deletedAt` を確かめる。`validateSurveyAccess` が見ないため、connector で補う
-- get_survey_photo_original_url：判定の後に `getSignedUrlWithValidation(imageId, userId, 'original', 900)` を呼ぶ（7.2, 7.4）
+- get_site_survey・get_survey_photos・get_survey_photo_original_urls
+  - 親の解決と、現場調査の `deletedAt` の確認は ConnectorGuard が行う
+  - `imageIds` のどれかが指定の現場調査に属さなければ、全体を `NOT_FOUND` にする（2.5）
+- get_survey_photo_original_urls：判定の後に、写真ごとに `getSignedUrlWithValidation(imageId, userId, 'original', 900)` を呼ぶ（7.2, 7.4）
   - R2 の署名付き URL は、利用者のトークンなしで取り出せる（7.5）
   - 期限の後の拒否は R2 が行う（7.3）
-  - 出力の記録の種別 `connector_original_image_url` は期限を 900 秒に固定した発行だけに使い、記録の種別で期限が決まる（3.3。`ExportRecordInput` に期限の欄を足さない）
-- search_similar_prices：`guard.requirePermission('estimate:update')` の後に `SimilarPriceService.search(query, userId)` を呼ぶ。範囲外の伏せ方は同じサービスが行う（8.3）。検査は同じスキーマ（8.4）
+  - 出力の記録の種別 `connector_original_image_urls` は期限を 900 秒に固定した発行だけに使い、記録の種別で期限が決まる（3.3。`ExportRecordInput` に期限の欄を足さない）
+- search_similar_prices：`guard.requirePermission('estimate:update')` の後に `SimilarPriceService.search(query, userId)` を呼ぶ。範囲外の伏せ方は同じサービスが行う（8.3）。入力の上限は既存のスキーマと同じ値を使う（8.4）
+- list_received_quotations：`findByProjectId(projectId, { include: 'all' })`。見積依頼の無い受領見積書も含める（11.1, 11.3）
+- get_received_quotation：`findProjectIdOfReceivedQuotation` で親を判定し（論理削除された見積依頼の配下は null で `NOT_FOUND`。11.3）、`findById` と `countSharedOriginals` を呼ぶ
 - register_received_quotation の入力
-  - `createReceivedQuotationSchema` の欄と `projectId`、`estimateRequestId?`、`uploadSlotId?`、`readingConfirmation?: { confirmedAt: string }`
+  - connector の JSON 向けのスキーマで受ける：`projectId`、`estimateRequestId?`、受領見積書の欄（名前・業者名・見積日・NET 金額・台帳の欄）、`lineItems`（配列）、`uploadSlotId?`、`readingConfirmation?: { confirmedAt: string }`
+  - 台帳の欄の `readingStatus` は入力に持たない（`readingConfirmation` の有無で決める。二重の指定を作らない）
   - context は、`estimateRequestId` があれば `{kind:'estimateRequest'}`（見積依頼の案件が `projectId` と一致することを判定する）、無ければ `{kind:'project'}`
   - `readingConfirmation` があれば `readingStatus:'CONFIRMED'` と `origin:{kind:'archibench', readingConfirmedAt, externalClientId}` を渡す（10.4, 10.6）。無ければ `readingStatus:'UNCONFIRMED'`（10.5）
 - register_received_quotation の処理
   - `uploadSlotId` があれば `UploadSlotService.claim(ctx, slotId, projectId)` でファイルを取り出す（10.2, 10.3）
   - `ReceivedQuotationService.create` が失敗したら `release` し、成功したら `consume` する（10.12）
   - `DuplicateOriginalError` は `DUPLICATE_ORIGINAL` と `existingId` に替える（10.7）
-  - 10.9〜10.11 は `lineItemSchema` とサービスの既存の規則が満たす（trim しない、1000 字、金額の保持、端数調整）
+  - 10.9〜10.11 は、同じ上限の値と、サービスの既存の規則が満たす（trim しない、1000 字、金額の保持、端数調整）
+  - 前提：10.12 は estimate-request タスク127（Requirement 14.8）の完了が要る。tasks では、この操作の実装より前に置く
 
 ### Connector / Domain
 
@@ -591,7 +662,9 @@ export function summarizeAnnotations(data: AnnotationData | null): readonly Anno
   - `dimensionLine` → `customData.dimensionValue` と `dimensionUnit`
   - `arrow`・`rectangleShape`・`circleShape`・`polygonShape`・`polylineShape`・`freehand` → 図形の種類
   - 知らない type → `other`
-- 文字は 1 件 2,000 字までで切り、切ったことを示す
+- 上限：注釈のすべての文字の欄（`text`、`dimension.value`、`dimension.unit`、`other.type`）は 1 欄 500 字まで、1 枚の写真の注釈は 50 件・合計 5,000 字までとする。超えた分は切り、`truncated: true` と元の件数を示す
+  - 寸法の値と単位は短いので、上限で切られにくい
+  - この上限で、写真 1 枚の文字（コメント 2,000 字＋注釈 5,000 字＋欄の名前）は約 8,000 字に収まる
 
 #### PhotoRenderer
 
@@ -601,9 +674,11 @@ export function summarizeAnnotations(data: AnnotationData | null): readonly Anno
 | Requirements | 6.3, 6.5, 6.6, 6.7 |
 
 - 画像の選択：`annotatedThumbnailPath` があれば注釈付きの縮小画像（`annotated: true`）を使う。無ければ原画像（`annotated: false`）を使う（6.3, 6.5）
-- 縮小：sharp で長辺 1024px・JPEG 品質 80 にする。base64 が 120,000 文字を超えれば、長辺 768px・品質 70、512px・品質 60 の順に縮める
-  - 512px でも超えれば画像を外し、`imageOmitted: 'too_large'` を返す（6.7）
-  - 120,000 文字は、上限の 150,000 文字からコメントと注釈の文字の分を残した値
+- 縮小：sharp で長辺 768px・JPEG 品質 75 にする。1 枚の base64 が 60,000 文字を超えれば、長辺 512px・品質 65、384px・品質 55 の順に縮める
+  - 384px でも 60,000 文字を超えれば画像を外し、`imageOmitted: 'too_large'` を返す（6.7）
+- まとめて返すときの予算：写真を指定の順に 1 枚ずつ、文字（コメント・注釈の要約）と画像の base64 を測って詰める。合計が 145,000 文字に入らなくなったら止め、残りの写真は画像を作らずに `remainingImageIds` で返す（出力の記録にも数えない）
+  - 1 回で 2〜4 枚が入る見込み。1 枚ずつの呼び出しより要求の数が減る
+- 画像を外した写真（`too_large`・`unavailable`）も、コメントと注釈を返すので、返した件数と出力の記録に含める（3.1）
 - 保存先から取り出せない、または画像として読めないときは、`imageOmitted: 'unavailable'` にして、コメントと注釈の内容は返す（6.6）
 
 ```typescript
@@ -612,6 +687,7 @@ export type RenderedPhoto =
   | { readonly image: null; readonly annotated: boolean; readonly omitted: 'too_large' | 'unavailable' };
 export interface PhotoRenderer {
   render(image: SurveyImageRecord): Promise<RenderedPhoto>;
+  renderBatch(images: readonly SurveyImageRecord[], budgetChars: number): Promise<{ readonly rendered: ReadonlyArray<{ readonly imageId: string; readonly photo: RenderedPhoto }>; readonly remainingImageIds: readonly string[] }>;
 }
 ```
 
@@ -627,31 +703,40 @@ export interface PhotoRenderer {
 **Responsibilities & Constraints**
 - 発行
   - 判定は `create_upload_slot` 側で `guard.authorize('estimate_request:update', {kind:'project'})` が行う（9.8）
+  - `contentType` が `ALLOWED_MIME_TYPES` に無ければ、発行せずに `VALIDATION_FAILED` を返す（9.6 を発行の時点でも守る）
   - 発行のたびに 32 バイトの乱数のトークン（base64url）を作り、表には SHA-256 だけを保存する
-  - URL は `${publicOrigin}/connector-uploads/${token}` とし、トークンは応答で 1 回だけ返す
+  - URL は `${publicOrigin}/connector-uploads/${slotId}` とする。トークンは URL に入れず、`Authorization: Bearer` で送る値として応答で 1 回だけ返す。経路とクエリにトークンが無いので、nginx・Railway のエッジ・Sentry・エラーの応答（`instance`）のどれにもトークンが残らない（3.6）
   - 期限は発行から 5 分（9.2）
   - 監査 `CONNECTOR_UPLOAD_ISSUED` に、利用者・外部アプリ・案件・用途・期限・slotId を残す。トークンと URL は残さない（3.3）
 - 受け取り（9.4〜9.6）
-  - `tokenHash` の行を、`status='ISSUED' AND expiresAt > now` の条件つきの更新で `RECEIVING` に変える。0 件なら 409 にする。存在しないトークンは 404 にする
-  - `Content-Type` が発行時の `contentType` と同じで `ALLOWED_MIME_TYPES` にあることを確かめる。違えば 415（受領見積書の画面と同じ種類の規則）
-  - 本文は 10MB を上限に受ける。超えれば 413 で、保存しない
+  - **本文を読む前に**次を確かめる（認証の前に大きな本文をメモリへ読まない）
+    1. 送信元 IP ごとの回数制限（1 分に 10 回）。超えれば 429。既存の部品で組む：`RedisRateLimitStore`、`ipKeyGenerator(getClientIp(req))`（`rateLimit.middleware.ts`）、`TRUST_PROXY_HOPS`（Railway のエッジと nginx の段数）。段数を誤るとすべての PC が同じ IP として枠を分け合うので、統合の試験で送信元の IP を確かめる
+    2. `Authorization: Bearer` のトークンが無ければ 401
+    3. `slotId` と `tokenHash` が一致する行が無ければ 404
+    4. `Content-Length` が無ければ 411、10MB を超えれば 413
+    5. `Content-Type` が発行時の `contentType` と違えば 415（受領見積書の画面と同じ種類の規則）
+    6. `status='ISSUED' AND expiresAt > now` の条件つきの更新で `RECEIVING` に変える。0 件なら 409
+  - そのあと本文を 10MB を上限に読む。読み切った大きさが `Content-Length` と違う、または上限を超えれば `FAILED` にして 413 か 400 を返し、保存しない
   - 受け取れたら `computeOriginalFingerprint` で SHA-256 を求め、仮置き `connector-uploads/<slotId>` に保存して `UPLOADED` にする
   - 受け取りの途中で失敗したら `ISSUED` に戻さず `FAILED` にする（1 回限り）
 - 読み出し：受け口に GET を置かない。仮置きのファイルは署名付き URL を発行しない（9.7）
 - 使用（10.2・10.3・9.10）
   - `claim`：`id = slotId AND userId = principal.userId AND projectId = 指定 AND purpose = 用途 AND status='UPLOADED'` の条件つきの更新で `CLAIMED` に変える。0 件なら `UPLOAD_SLOT_UNAVAILABLE` を返す。別の利用者の識別子は存在しないと同じ文にする
+  - `claim` は `claimedAt` を記録する
   - `release` は `CLAIMED` を `UPLOADED` に戻す
-  - `consume` は `CONSUMED` にして仮置きを消す。消すのに失敗しても記録して続け、後始末の定期処理が消す
+  - `consume` は `CONSUMED` にして仮置きを消す。消すのに失敗しても記録して続け、後始末の定期処理が消す。後始末が先に行を消していて更新が 0 件でも、正常として扱う（ファイルは claim の時点で読み終えている）
 
 ```typescript
 export type UploadPurpose = 'received_quotation_original';
 export interface IssuedUploadSlot { readonly slotId: string; readonly uploadUrl: string; readonly expiresAt: Date; readonly maxBytes: number }
 export type ReceiveResult =
   | { readonly ok: true; readonly slotId: string; readonly sha256: string; readonly size: number }
-  | { readonly ok: false; readonly status: 404 | 409 | 413 | 415 };
+  | { readonly ok: false; readonly status: 400 | 413 };
 export interface UploadSlotService {
   issue(ctx: ConnectorCallContext, input: { projectId: string; purpose: UploadPurpose; fileName: string; contentType: string }): Promise<IssuedUploadSlot>;
-  receive(token: string, contentType: string | undefined, body: Buffer): Promise<ReceiveResult>;
+  /** 本文を読む前の照合と RECEIVING への変更。通れば本文を読む関数に進む */
+  beginReceive(input: { slotId: string; token: string | null; contentType: string | null; contentLength: number | null }): Promise<{ readonly ok: true; readonly slotId: string } | { readonly ok: false; readonly status: 401 | 404 | 409 | 411 | 413 | 415 }>;
+  completeReceive(slotId: string, body: Buffer, declaredLength: number): Promise<ReceiveResult>;
   claim(ctx: ConnectorCallContext, input: { slotId: string; projectId: string; purpose: UploadPurpose }): Promise<Result<FileInfo, ConnectorError>>;
   release(slotId: string): Promise<void>;
   consume(slotId: string): Promise<void>;
@@ -662,22 +747,23 @@ export interface UploadSlotService {
 ##### State Management
 - 状態：`ISSUED` → `RECEIVING` → `UPLOADED` ⇄ `CLAIMED` → `CONSUMED`。`RECEIVING` → `FAILED` もある
 - 同時の受け取りと使用は、条件つきの更新（行の状態の比較）で 1 つだけが勝つ
+- `RECEIVING` のまま止まった行（接続が切れたなど）は、もう受け取らない。後始末が 1 時間の後に消す。利用者は新しいアップロード先を発行し直す
 
 #### UploadRoutes
 
-- `PUT /connector-uploads/:token`
-  - 経路だけの `express.raw({ type: () => true, limit: '10mb' })` を通し、`UploadSlotService.receive` を呼ぶ
+- `PUT /connector-uploads/:slotId`
+  - 順序：回数制限（送信元 IP）→ `beginReceive`（本文を読む前の照合）→ 経路だけの `express.raw({ type: () => true, limit: '10mb' })` → `completeReceive`
   - 応答は `{slotId, sha256, size}` で、`sha256` は 16 進の小文字 64 文字（9.4）
-  - 認証は求めない。トークンが資格にあたる
-- トークンを含む経路を記録に出さない（3.6）
-  - nginx の location で `access_log off`
-  - backend の要求の記録は、この経路だけ path を `/connector-uploads/:token` に置き換える
+  - 利用者のトークンは求めない。アップロードのトークン（`Authorization: Bearer`）が資格にあたる
+  - エラーの応答は JSON で、トークンも `Authorization` の値も含めない
+- 記録（3.6）：トークンは経路にもクエリにも無い。Sentry とログが `Authorization` のヘッダーを残さないことを、統合の試験で確かめる
+- nginx：`client_max_body_size 11m`（10MB の上限を backend が判定できるよう少し大きく）、`proxy_request_buffering off`、超えたときは JSON の 413
 - `Cache-Control: no-store`
 
 #### UploadCleanupJob
 
 - `connector-upload-cleanup`、cron `'40 * * * *'`（Asia/Tokyo）
-  - `purgeExpired(now)` で、`issuedAt < now - 1h` の行を状態にかかわらず消し、仮置きのファイルも消す
+  - `purgeExpired(now)` で、`issuedAt < now - 1h` の行と仮置きのファイルを消す。ただし `CLAIMED` で `claimedAt` から 5 分の間の行は、登録の途中なので次の回に回す
   - 毎時に動くので、発行から遅くとも 2 時間以内に消える（9.9）
 - 冪等：消す対象は時刻だけで決まる。途中で止まっても、次の回に残りを消す
 
@@ -685,18 +771,17 @@ export interface UploadSlotService {
 
 #### ReceivedQuotationService（estimate-request）
 
-- `QuotationOrigin` の `archibench` を `{ kind: 'archibench'; readingConfirmedAt: Date | null; externalClientId: string }` にし、作成の監査ログの `metadata` に `externalClientId` を残す（3.2）
+- `QuotationOrigin` の `archibench` を `{ kind: 'archibench'; readingConfirmedAt: Date | null; externalClientId: string }` にし、作成の監査ログの `metadata` に `{ source: 'claude_connector', externalClientId }` を残す（3.2。受領見積書の監査の `source` の決まりに揃える）
   - 呼び出し元は connector だけ
   - 読取の確認を送らない登録（10.5）も、この origin を通して外部アプリを残す。`readingStatus` が `UNCONFIRMED` なら経路は付かない（既存の規則）
-- `countSharedOriginals(quotation: { id: string; projectId: string; fileSha256: string | null }): Promise<number>` を足す。同じ案件の論理削除されていない受領見積書のうち、指紋が同じで自分ではないものの数を返す（11.2, 11.4）
+- `countSharedOriginals(quotation: { id: string; projectId: string; fileSha256: string | null }): Promise<number>` を足す。同じ案件の論理削除されていない受領見積書のうち、指紋が同じで自分ではないものの数を返す。案件の条件は `checkDuplicateOriginal` と同じ OR（受領見積書の案件、または見積依頼の案件）にする（11.2, 11.4）
 - `computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE` を export する（UploadSlotService が同じ規則を使う）
 
 #### 監査ログの外部アプリの名称（user-authentication の画面）
 
-- `audit-log.routes.ts` の一覧の応答の整形
-  - metadata の `externalClientId`（出力の記録）または `clientId`（接続の出来事）を `clientRegistry.loadAllowedClients()` で引き、`metadata.externalAppName` を添える
-  - 一覧に無い（許可を外した）アプリは clientId のまま出す
-- `AUDIT_LOG_DETAIL_FIELDS` に `externalAppName`（外部アプリ）を足す。既存の `clientId` の欄は残す（3.7）
+- `audit-log.routes.ts` を `createAuditLogRoutes({ resolveExternalAppName })` の factory にする。app.ts は、外部アプリの設定が有効なら `clientRegistry.loadAllowedClients()` で引く resolver を渡し、無効なら渡さない
+- 一覧の応答の整形：metadata の `externalClientId`（出力の記録・受領見積書の登録）または `clientId`（接続の出来事）から、`metadata.externalAppName` を添える。一覧に無い（許可を外した）アプリと resolver の無いときは添えない
+- 画面の詳細の「外部アプリ」の欄は 1 つにする：`externalAppName` があれば「名称（clientId）」、無ければ ID だけを出す（3.7）。同じ見出しを 2 つ並べない
 
 ## Data Models
 
@@ -731,6 +816,7 @@ model ConnectorUploadSlot {
   issuedAt    DateTime                  @default(now()) @map("issued_at")
   expiresAt   DateTime                  @map("expires_at")
   uploadedAt  DateTime?                 @map("uploaded_at")
+  claimedAt   DateTime?                 @map("claimed_at")
   consumedAt  DateTime?                 @map("consumed_at")
 
   @@index([issuedAt])
@@ -743,11 +829,11 @@ model ConnectorUploadSlot {
 ### Data Contracts & Integration
 - 出力の種別（`EXPORT_KINDS` に足す 9 種）
   - `connector_project_list`、`connector_project_detail`
-  - `connector_site_survey_list`、`connector_site_survey_detail`、`connector_survey_image`、`connector_original_image_url`
+  - `connector_site_survey_list`、`connector_site_survey_detail`、`connector_survey_images`、`connector_original_image_urls`
   - `connector_similar_prices`
   - `connector_received_quotation_list`、`connector_received_quotation_detail`
 - 案件の無い種別は `connector_project_list` と `connector_similar_prices` の 2 つ
-- 操作の結果は `structuredContent` に JSON で返し、`content` の文字にも同じ JSON を入れる（`structuredContent` を読まないクライアントのため）。日時は ISO 8601（UTC）、金額は既存の API と同じ文字か数で返す
+- 操作の結果は `content` の text の塊に JSON で返す（`structuredContent` は使わない。ResultBudget の数え方と一致させる）。日時は ISO 8601（UTC）、金額は既存の API と同じ文字か数で返す
 
 ## Error Handling
 
@@ -766,22 +852,28 @@ model ConnectorUploadSlot {
   - `UPLOAD_SLOT_UNAVAILABLE`（10.3, 9.10）
   - `RESULT_TOO_LARGE`（4.1）
   - `INTERNAL`（4.5）
-- **受け口**
-  - 404：トークンが無い
+- **受け口**（JSON。トークンを含めない）
+  - 401：アップロードのトークンが無い
+  - 404：識別子とトークンが一致しない
   - 409：使用済み・期限切れ・受け取り中
-  - 413：大きさの上限
+  - 411・413：大きさが無い・上限を超える
   - 415：種類
+  - 429：送信元 IP ごとの回数の超過
 
 ### Monitoring
 - 失敗した操作は、logger に requestId・操作の名前・エラーの種類・利用者の ID を残す
 - 5xx と 429 と範囲外は、既存の `observeSecurityAnomaly` に流れる（user-authentication 43）
+- 出力の急増の検知（3.5）：Claude 経由の出力も、既存の `data_export` の信号で利用者ごとに数える（閾値の既定は 1 時間に 50 件）
+  - まとめて返す操作で、記録は呼び出し 1 回で 1 件になる。写真 30 枚の作業でも数件の記録で済む見込み
+  - staging での実機の確認で、普段の作業 1 回分の記録の件数を数える。閾値が足りなければ、本番だけ `SECURITY_ALERT_DATA_EXPORT_THRESHOLD` を上げる（2026-11-27 の利用者の判断）。Claude 経由を別に数える案は、要件3.5 を改め、検知の穴にもなるため採らない
 
 ## Testing Strategy
 
 - **単体の試験**
   - ConnectorGuard：権限なし→`FORBIDDEN` と記録、範囲外→`NOT_FOUND` と記録、親の食い違い→`NOT_FOUND`（範囲内なら記録なし）、権限の変更の後の再判定
-  - runTool：読み取りの操作が全て `export` を返す、記録の失敗でデータを返さない、例外の文が結果に出ない、15 万文字を超える一覧の作り直し
-  - AnnotationSummary：8 種の type と知らない type、寸法の値と単位、2,000 字の切り詰め
+  - runTool：読み取りの操作が全て `export` を返す、記録の失敗でデータを返さない、例外の文が結果に出ない、記録の件数と返した件数の一致
+  - ResultBudget：コメント 2,000 字と注釈の上限いっぱいの写真 50 枚の調査で、詳細が予算まで詰めて `nextCursor` を返し、続きで全件を重なりなく取れること。明細行 300 行（各欄を上限まで埋めた）の受領見積書も同じく取れること。別の操作・別の対象の `cursor` と、50 の倍数でない offset を拒むこと
+  - AnnotationSummary：8 種の type と知らない type、寸法の値と単位、1 欄 500 字・50 件・合計 5,000 字の切り詰め
   - PhotoRenderer：注釈付きの優先、縮小の段、上限に収まらないときの外し、取り出せないときの部分的な成功
   - ConnectorConfig：本番で http なら起動を止める、試験の環境では http を許す
   - McpServerFactory：操作の名前の集まりが 11 件で固定されていること（更新・削除が無い）
@@ -796,6 +888,8 @@ model ConnectorUploadSlot {
   - 書き込みの接続で、アップロード先の発行→PUT→受領見積書の登録を行い、受領見積書の画面に経路「ArchiBench」と指紋が出る
   - 読み取りの接続で書き込みの操作を呼ぶと 403 の step-up になる
   - 範囲外の案件は存在しないと同じになる
+- **要求の数の試験**（統合）：写真 10 枚の調査で、詳細（1 回）→写真（10 枚を `remainingImageIds` で続け、5 回以内）→原寸の URL（1 回）の作業が、初めの接続の要求を除いて 7 回以内の呼び出しで済むこと
+- **受け口の早い拒否**（統合と E2E）：`proxy_request_buffering off` の経路で、backend が本文を読まずに返す 401・404・411・413・415 が、nginx の 502 ではなくその応答のまま PC に届くこと
 - **E2E の対象外に登録する見込み**（理由は統合・単体の試験で裏付ける）
   - 7.3：ローカルのストレージは期限を持たない。R2 の署名の期限は単体の試験で確かめる
   - 9.3・9.11：本番の設定。単体の試験で確かめる
@@ -809,7 +903,13 @@ model ConnectorUploadSlot {
 - **アップロード先**
   - トークンは 256 ビットの乱数で、表には SHA-256 だけを保存する
   - 1 回だけ、5 分、上げるだけで読めない
-  - 経路は記録に出さない
+  - トークンは `Authorization: Bearer` で送らせ、経路とクエリに置かない（記録に残らない）
+  - 本文を読む前に、送信元 IP ごとの回数制限とトークンの照合を行う（認証の無い大きな本文でメモリを使わせない）
+- **Railway のエッジ**
+  - 公式の上限は、1 ドメインあたり毎秒約 11,000 要求、1 接続あたり 10,000 要求。本文は 5 分以内に上げ終える必要がある
+  - 利用者ごとの 1 分 120 回（`protect`）は、これより十分に低い
+  - Under Attack Mode を入れている間は、ブラウザ以外の要求（Claude の `/mcp`、PC 側の PUT）がすべて拒まれる。運用の手引きに「Under Attack Mode の間は connector が使えない」と書く
+  - 公式の資料に無い短い時間の拒否が起きうる（コミュニティの報告）。そのため、要求の数を減らす設計（まとめて返す・R2 へ直接取りに行く・再試行の案内）で備える
 - **Anthropic の送信元の IP による制限は置かない**：送信元の範囲は変わりうる。Claude Code など別の送信元もある。認証と回数制限で守る
 - **書き込みの承認**：書き込みの操作に `readOnlyHint: false` を付け、Claude 側で確認を求めさせる。確認が求められるかは利用者と組織の設定にもよるため、範囲（書き込みは任意・既定で未選択）で最小にする
 
@@ -817,6 +917,6 @@ model ConnectorUploadSlot {
 - 表 `connector_upload_slots` を足すマイグレーションだけ。既存のデータは移さない
 - 配備
   - nginx の 3 つの location と backend を同じ配備で出す
-  - 新しい環境変数は無い（`OAUTH_*` を使う）
+  - 新しい環境変数は無い（`OAUTH_*` を使う）。急増の閾値は、既存の `SECURITY_ALERT_DATA_EXPORT_THRESHOLD` で実測の後に決める
   - 本番で外部アプリの設定が無効なら、窓口は載らない
 - 公開の環境での実機の確認（Claude のコネクタの追加、PRM の発見、画像の表示、step-up、429 の扱い）は、user-authentication タスク70.2 と同じく、検証用の一時的な環境か staging で、利用者の操作で行う
