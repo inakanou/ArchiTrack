@@ -585,7 +585,7 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
   - factory は要求ごとに呼ばれ、主体を閉じ込めた新しいサーバーを返す（1.7。GHSA-jm63-cq47-j5jp の対策）
   - Claude は今 2025 年代のプロトコルで話すため、`legacy: 'stateless'` で受ける
 - 操作の表は `TOOL_DEFINITIONS: readonly RegisteredTool[]`（11 件、`defineTool` で作る）。各操作を `registerTool(name, {title, description, inputSchema, annotations, scopeChallenge}, cb)` で登録する
-  - `scopeChallenge` は `scope === 'write'` のときだけ `requireScopes('write')` を付ける（2.2）
+  - `scopeChallenge` は `scope === 'write'` のときだけ付ける（2.2）。SDK のコールバックの形で、範囲の不足を判定したときに `recordPermissionCheckFailure`（required `scope:write`、`externalClientId`）を呼んでから `insufficient_scope` の挑戦を返す（3.4。範囲の拒否もセキュリティの記録に残す）
   - 読み取りだけの接続にも、書き込みの操作を一覧で示す。呼ぶと 403 の step-up になる
 - 一覧に出す範囲（1.5）：
   - description の末尾の「（範囲：読み取り）」「（範囲：書き込み）」
@@ -710,7 +710,7 @@ export interface PhotoRenderer {
   - 監査 `CONNECTOR_UPLOAD_ISSUED` に、利用者・外部アプリ・案件・用途・期限・slotId を残す。トークンと URL は残さない（3.3）
 - 受け取り（9.4〜9.6）
   - **本文を読む前に**次を確かめる（認証の前に大きな本文をメモリへ読まない）
-    1. 送信元 IP ごとの回数制限（1 分に 10 回）。超えれば 429。既存の部品で組む：`RedisRateLimitStore`、`ipKeyGenerator(getClientIp(req))`（`rateLimit.middleware.ts`）、`TRUST_PROXY_HOPS`（Railway のエッジと nginx の段数）。段数を誤るとすべての PC が同じ IP として枠を分け合うので、統合の試験で送信元の IP を確かめる
+    1. 送信元 IP ごとの回数制限（1 分に 10 回）。超えれば 429。既存の部品で組む：`RedisRateLimitStore`、`ipKeyGenerator(getClientIp(req))`（`rateLimit.middleware.ts`）、`TRUST_PROXY_HOPS`（Railway のエッジと nginx の段数）。段数を誤るとすべての PC が同じ IP として枠を分け合うので、統合の試験で送信元の IP を確かめる。開発と試験の環境の無効化の設定（`DISABLE_RATE_LIMIT`）には既存の回数制限と同じく従い、本番では無効にできない
     2. `Authorization: Bearer` のトークンが無ければ 401
     3. `slotId` と `tokenHash` が一致する行が無ければ 404
     4. `Content-Length` が無ければ 411、10MB を超えれば 413
