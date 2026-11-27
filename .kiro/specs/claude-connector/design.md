@@ -161,6 +161,7 @@ backend/prisma/migrations/<timestamp>_connector_upload_slots/migration.sql
 - `backend/src/app.ts` — `mountExternalAppOAuth` の戻り値があるとき、全体の `express.json` より前に `mountConnector` を呼ぶ
 - `backend/src/jobs/scheduled-job-runner.ts` — `createScheduledJobDefinitions` に `connector-upload-cleanup` を足す
 - `backend/src/services/export-audit.service.ts` — `EXPORT_KINDS` に `connector_*` の 9 種を足し、案件の無い種別（`connector_project_list`・`connector_similar_prices`）を `PROJECTLESS_EXPORT_KINDS` に足す
+- `backend/src/schemas/export-audit.schema.ts` — 出力の記録の API の本文で受ける種別の enum から `connector_*` を外す（connector の種別はサーバーの内部だけが記録する）
 - `backend/src/types/audit-log.types.ts` — `CONNECTOR_UPLOAD_ISSUED` を足す
 - `backend/src/middleware/authorize.middleware.ts` — `recordPermissionCheckFailure` を export し、metadata に足す `externalClientId` を任意の引数で受ける
 - `backend/src/services/project-scope-denial.service.ts` — `recordProjectScopeDenied` の context に任意の `externalClientId` を足し、監査の metadata に残す（3.4, 3.7）
