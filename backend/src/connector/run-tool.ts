@@ -8,14 +8,14 @@
  *   4. 記録が範囲外なら `NOT_FOUND`、記録の失敗（例外を含む）なら `INTERNAL` にし、データを返さない
  *   5. `content` の text の塊に JSON、画像は image の塊で返す。`structuredContent` は使わない
  * - 読み取りの操作が `export` を返さなかったときも、記録の無い出力をしないため `INTERNAL` にする
- * - 失敗のログには要求の ID・操作の名前・エラーの種類に加えて利用者の ID を残す（design §Monitoring）
+ * - 失敗のログには要求の ID・操作の名前・エラーの種類に加えて利用者の ID を残す（design §Monitoring）。
+ *   例外は fromUnknown が `{ err }` を伏せてログと Sentry に残す（design §ToolErrors）
  *
  * Requirements: 3.1, 3.5, 4.1, 4.3, 4.5
  * Design: runTool, defineTool, RunToolDeps
  */
 
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import type { Logger } from 'pino';
 import type { ExportRecordInput } from '../services/export-audit.service.js';
 import {
   toAuditRequestContext,
@@ -30,18 +30,6 @@ import {
 import { createToolError, formatToolError, fromServiceError, fromUnknown } from './tool-errors.js';
 
 const FAILURE_LOG_MESSAGE = 'connector tool failed';
-
-/** 失敗のログに利用者の ID を足す logger（例外の文は fromUnknown が入れない） */
-function withUserId(logger: Pick<Logger, 'error'>, userId: string): Pick<Logger, 'error'> {
-  const error = (obj: unknown, msg?: string): void => {
-    if (typeof obj === 'object' && obj !== null && !Array.isArray(obj)) {
-      logger.error({ ...obj, userId }, msg ?? FAILURE_LOG_MESSAGE);
-    } else {
-      logger.error({ userId }, typeof obj === 'string' ? obj : FAILURE_LOG_MESSAGE);
-    }
-  };
-  return { error };
-}
 
 /** 例外ではない失敗（記録の失敗・記録の欠け・大きさの超過）を残す */
 function logFailure(
@@ -90,7 +78,8 @@ export async function runTool<I, O>(
   const errorContext = {
     requestId: ctx.request.requestId,
     tool: def.name,
-    logger: withUserId(deps.logger, ctx.principal.userId),
+    userId: ctx.principal.userId,
+    logger: deps.logger,
   };
 
   try {

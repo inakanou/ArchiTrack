@@ -5,8 +5,10 @@
  *   ほかは「同じ入力でやり直しても結果は変わりません」を添えて無駄な再試行を減らす
  * - 業務のサービスの検査のエラー（`ValidationError`・`ReadingConfirmedAtInvalidError` など）と ZodError は、
  *   欄と理由の一覧（`fields`）を持つ `VALIDATION_FAILED` に替える
- * - 予期しない例外は INTERNAL の決まりの文に替える。原因はログだけに残し、ログの項目は
- *   要求の ID・操作の名前・エラーの種類（とそのコード）だけにする（例外の文を入れない）
+ * - 予期しない例外は INTERNAL の決まりの文に替える。結果には例外の文を入れない。原因は既存の errorHandler と同じく
+ *   `{ err }` を既存の伏せる処理（`serializeLogError`・logger の hooks）に通して logger に残し、Sentry にも
+ *   `captureException` で送る。要件 3.6 のトークン・署名付き URL・アップロード先の URL の値は、既存の伏せる処理が
+ *   扱わない形（URL の全体・JWT・不透明なトークン）があるため、渡す前にこの層で伏せた写しを作る
  * - 結果は `isError: true` の MCP の結果で、`content` の text の塊に JSON を入れる（`structuredContent` は使わない）
  *
  * Requirements: 3.6（トークン・URL の値をエラーの応答とログに出さない）、4.3（通らなかった欄と理由）、
@@ -19,6 +21,7 @@ import type { Logger } from 'pino';
 import { ZodError } from 'zod';
 import { ApiError } from '../errors/apiError.js';
 import { ReadingConfirmedAtInvalidError } from '../errors/receivedQuotationError.js';
+import { captureException } from '../utils/sentry.js';
 import type { ConnectorError, ConnectorErrorCode } from './connector.types.js';
 
 type ErrorField = { readonly path: string; readonly reason: string };
@@ -227,17 +230,158 @@ function errorCodeOf(error: unknown): string | null {
   return typeof code === 'string' && SAFE_ERROR_CODE_PATTERN.test(code) ? code : null;
 }
 
+/** ログと Sentry に渡す前に伏せた値の表記 */
+const REDACTED_VALUE = '[REDACTED]';
+
+/**
+ * ログと Sentry に渡す例外の文から伏せる値（3.6）。既存の伏せる処理は OAuth の値と Bearer の値だけを扱うため、
+ * 署名付き URL・アップロード先の URL・トークンの値をこの層で伏せる。スタックの位置（`file://`・`node:`）は残す
+ */
+const LOG_REDACTIONS: ReadonlyArray<{ readonly pattern: RegExp; readonly replace: string }> = [
+  // URL の全体（署名付き URL・アップロード先の URL・接続の文字列）
+  { pattern: /\b(?!file:)[A-Za-z][A-Za-z0-9+.-]{1,15}:\/\/[^\s"'<>`]+/g, replace: REDACTED_VALUE },
+  // 送り元の無いアップロード先の経路
+  { pattern: /\/connector-uploads\/[^\s"'<>`]*/g, replace: `/connector-uploads/${REDACTED_VALUE}` },
+  // Bearer の値
+  { pattern: /\b(bearer[ \t]+)[^\s"'<>`]+/gi, replace: `$1${REDACTED_VALUE}` },
+  // JWT
+  { pattern: /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/g, replace: REDACTED_VALUE },
+  // 前置きつきのトークン（`upl_` のような短い前置きと、数字を含む長い英数字）
+  { pattern: /\b[a-z]{2,8}_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{12,}\b/g, replace: REDACTED_VALUE },
+];
+
+/** 不透明なトークン（base64url の 32 字以上） */
+const OPAQUE_TOKEN_CANDIDATE = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/g;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** 大文字・小文字・数字をともに含む、UUID でない長い英数字をトークンとみなす */
+function looksLikeOpaqueToken(candidate: string): boolean {
+  return (
+    !UUID_PATTERN.test(candidate) &&
+    /[A-Z]/.test(candidate) &&
+    /[a-z]/.test(candidate) &&
+    /\d/.test(candidate)
+  );
+}
+
+/** ログと Sentry に渡す文から、要件 3.6 の値を伏せる */
+function redactLogText(text: string): string {
+  const redacted = LOG_REDACTIONS.reduce(
+    (current, { pattern, replace }) => current.replace(pattern, replace),
+    text
+  );
+  return redacted.replace(OPAQUE_TOKEN_CANDIDATE, (candidate) =>
+    looksLikeOpaqueToken(candidate) ? REDACTED_VALUE : candidate
+  );
+}
+
+/** 写しを作るときにたどる深さの上限 */
+const MAX_REDACT_DEPTH = 5;
+/** Error でない値を文にするときの上限（字） */
+const MAX_NON_ERROR_TEXT = 2000;
+
+function redactLogValue(value: unknown, depth: number, seen: Set<object>): unknown {
+  if (typeof value === 'string') {
+    return redactLogText(value);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  if (depth >= MAX_REDACT_DEPTH) {
+    return REDACTED_VALUE;
+  }
+  if (seen.has(value)) {
+    return '[Circular]';
+  }
+  seen.add(value);
+  try {
+    if (value instanceof Error) {
+      return redactErrorCopy(value, depth, seen);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => redactLogValue(item, depth + 1, seen));
+    }
+    if (value instanceof Date || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+      return value;
+    }
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      output[key] = redactLogValue(item, depth + 1, seen);
+    }
+    return output;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+/**
+ * 例外の伏せた写しを作る。種類（prototype）と項目（message・stack・cause・code など）を保ち、文字列の値だけを伏せる。
+ * 元の例外は書き換えない
+ */
+function redactErrorCopy(error: Error, depth: number, seen: Set<object>): Error {
+  const copy = Object.create(Object.getPrototypeOf(error) as object | null) as Error;
+  for (const key of Object.getOwnPropertyNames(error)) {
+    const descriptor = Object.getOwnPropertyDescriptor(error, key);
+    let value: unknown;
+    try {
+      value = (error as unknown as Record<string, unknown>)[key];
+    } catch {
+      value = REDACTED_VALUE;
+    }
+    Object.defineProperty(copy, key, {
+      value: redactLogValue(value, depth + 1, seen),
+      writable: true,
+      configurable: true,
+      enumerable: descriptor?.enumerable ?? false,
+    });
+  }
+  // name が prototype の外（自身の項目）で無いときも、prototype の値を伏せて写す
+  if (!Object.prototype.hasOwnProperty.call(error, 'name') && typeof error.name === 'string') {
+    const name = redactLogText(error.name);
+    if (name !== error.name) {
+      Object.defineProperty(copy, 'name', { value: name, writable: true, configurable: true });
+    }
+  }
+  return copy;
+}
+
+function describeNonError(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'object' && value !== null) {
+    try {
+      return JSON.stringify(value) ?? String(value);
+    } catch {
+      return '[Unserializable]';
+    }
+  }
+  return String(value);
+}
+
+/** ログと Sentry に渡す、要件 3.6 の値を伏せた Error（Error でない値も Error にする） */
+function toRedactedError(error: unknown): Error {
+  if (error instanceof Error) {
+    return redactErrorCopy(error, 0, new Set<object>([error]));
+  }
+  const text = Array.from(describeNonError(error)).slice(0, MAX_NON_ERROR_TEXT).join('');
+  return new Error(`Non-Error thrown: ${redactLogText(text)}`);
+}
+
 export interface FromUnknownContext {
   readonly requestId: string | null;
   /** 操作の名前 */
   readonly tool: string;
+  /** 利用者の ID（runTool が渡す。design §Monitoring） */
+  readonly userId?: string;
   readonly logger: Pick<Logger, 'error'>;
 }
 
 /**
  * 操作が投げた例外を、Claude に返してよいエラーに替える。
- * 業務のサービスの検査のエラーは `VALIDATION_FAILED` にし、それ以外は INTERNAL の決まりの文にする（4.5）。
- * 原因はログだけに残し、ログの項目は要求の ID・操作の名前・エラーの種類とコードだけにする（3.6）
+ * 業務のサービスの検査のエラーは `VALIDATION_FAILED` にし（ログと Sentry に残さない）、それ以外は INTERNAL の決まりの文にする（4.5）。
+ * 原因は既存の errorHandler と同じく `{ err }` を既存の伏せる処理に通して logger に残し、Sentry にも送る。
+ * 要件 3.6 の値は、渡す前に伏せた写しを作って残さない
  */
 export function fromUnknown(error: unknown, context: FromUnknownContext): ConnectorError {
   const validation = fromServiceError(error);
@@ -245,16 +389,16 @@ export function fromUnknown(error: unknown, context: FromUnknownContext): Connec
     return validation;
   }
   const errorCode = errorCodeOf(error);
-  context.logger.error(
-    {
-      requestId: context.requestId,
-      tool: context.tool,
-      code: 'INTERNAL',
-      errorType: errorTypeOf(error),
-      ...(errorCode !== null ? { errorCode } : {}),
-    },
-    'connector tool failed'
-  );
+  const fields = {
+    requestId: context.requestId,
+    tool: context.tool,
+    ...(context.userId !== undefined ? { userId: context.userId } : {}),
+    errorType: errorTypeOf(error),
+    ...(errorCode !== null ? { errorCode } : {}),
+  };
+  const err = toRedactedError(error);
+  context.logger.error({ err, ...fields, code: 'INTERNAL' }, 'connector tool failed');
+  captureException(err, fields);
   return createToolError('INTERNAL');
 }
 

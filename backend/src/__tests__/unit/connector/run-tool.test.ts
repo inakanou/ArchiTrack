@@ -332,6 +332,12 @@ describe('runTool', () => {
         code: 'INTERNAL',
         errorType: 'Error',
       });
+      // 例外は既存の errorHandler と同じく err として渡し、接続の文字列（URL）の値は伏せる
+      const logged = error.mock.calls[0]?.[0] as { err: Error };
+      expect(logged.err).toBeInstanceOf(Error);
+      expect(logged.err.message).toContain('ECONNREFUSED');
+      expect(logged.err.message).not.toContain('s3cret');
+      expect(logged.err.stack).not.toContain('s3cret');
       expect(JSON.stringify(error.mock.calls)).not.toContain('s3cret');
     });
 
