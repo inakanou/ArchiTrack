@@ -87,7 +87,7 @@
   - _Boundary: ResultBudget_
   - _Requirements: 4.1, 4.2_
 
-- [ ] 2.3 (P) 操作のエラーの文と、例外の安全な変換を作る
+- [x] 2.3 (P) 操作のエラーの文と、例外の安全な変換を作る
   - エラーの種類ごとの日本語の文と、再試行してよいかの案内を作る（サーバーの側の失敗だけを再試行してよいとする）
   - 業務のサービスの検査のエラーを、欄と理由の一覧を持つ入力のエラーに替える
   - 予期しない例外は内部の失敗の文に替え、原因は要求の ID とともにログだけに残す
@@ -390,3 +390,4 @@
 - 1.6：`ResultBudget`・`RunToolDeps` の型は `backend/src/connector/connector.types.ts` にある（依存の向き types → budget → tools のため）。2.2 の result-budget.ts と 2.6 の run-tool.ts はここから import して実装し、書き直さない。`toAuditRequestContext` は既存の RequestContext に合わせて ip と userAgent だけを写す
 - 1.7：https を求めるのは NODE_ENV が development と test 以外のすべて（空・未設定を含む。client-registry の NON_PRODUCTION_ENVS と同じ）。`allowedHosts` は Host の検査用の資源のホスト名だけで、Origin の検査の一覧（claude.ai・claude.com を足す）は 3.1・3.2 が作る
 - 2.2：`createResultBudget({tool, target, paging})` は 1 回の呼び出しの 1 つの操作と対象に結び付く。runTool（2.6）は `measure`（または `measureResult`）だけを使い、cursor は各操作が自分の budget で作り受ける。一覧の 3 操作は pack を使わず 50 件を取って `encodeCursor(offset + 50)`（`paging: 'list'`）。pack は全件を固定の順で渡す前提で、get_site_survey の 1 回 50 枚は操作の側で `items.slice(0, offset + 50)` と `startOffset = offset` で守る。target の配列（状態など）は並べ替えてから渡す。measure は UTF-16 の単位、2,000 字の切り詰めは符号位置で数える
+- 2.3：`ToolErrors.fromUnknown` のログは design §ToolErrors のとおり `{requestId, tool, code, errorType, errorCode?}` だけで、例外の文とスタックは残さず Sentry にも送らない（既存の errorHandler より厳しい。直すかは利用者の判断待ち）。design §Monitoring の利用者の ID は runTool（2.6）が足す。service が投げる 404・409 の ApiError は INTERNAL（再試行可）になるので、2.6 か各操作で扱いを決める。DuplicateOriginalError は登録の操作の側で替える
