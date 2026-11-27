@@ -103,7 +103,7 @@
   - _Boundary: AnnotationSummary_
   - _Requirements: 6.4_
 
-- [ ] 2.5 (P) 返す写真の画像を選んで縮小する
+- [x] 2.5 (P) 返す写真の画像を選んで縮小する
   - 注釈付きの縮小画像があればそれを、無ければ原画像を使い、どちらかを示す
   - 長辺 768px から 512px・384px の順に縮め、1 枚 60,000 文字に収まらなければ画像を外して理由を示す
   - 複数の写真を予算まで詰め、入らなかった写真の ID を返す。保存先から取り出せない写真は、画像を外して理由を示す
@@ -392,3 +392,4 @@
 - 2.2：`createResultBudget({tool, target, paging})` は 1 回の呼び出しの 1 つの操作と対象に結び付く。runTool（2.6）は `measure`（または `measureResult`）だけを使い、cursor は各操作が自分の budget で作り受ける。一覧の 3 操作は pack を使わず 50 件を取って `encodeCursor(offset + 50)`（`paging: 'list'`）。pack は全件を固定の順で渡す前提で、get_site_survey の 1 回 50 枚は操作の側で `items.slice(0, offset + 50)` と `startOffset = offset` で守る。target の配列（状態など）は並べ替えてから渡す。measure は UTF-16 の単位、2,000 字の切り詰めは符号位置で数える
 - 2.3：`ToolErrors.fromUnknown` のログは design §ToolErrors のとおり `{requestId, tool, code, errorType, errorCode?}` だけで、例外の文とスタックは残さず Sentry にも送らない（既存の errorHandler より厳しい。直すかは利用者の判断待ち）。design §Monitoring の利用者の ID は runTool（2.6）が足す。service が投げる 404・409 の ApiError は INTERNAL（再試行可）になるので、2.6 か各操作で扱いを決める。DuplicateOriginalError は登録の操作の側で替える
 - 2.4：`summarizeAnnotations(data: unknown)` は design の `readonly AnnotationItem[]` ではなく `{items, truncated, originalCount}` を返す（切ったことと元の件数を示すため）。4.2・4.3 はこの形を使う。壊れたデータは例外を投げず空の一覧か `other` にする
+- 2.5：`SurveyImageRecord {id, originalPath, annotatedThumbnailPath, comment, annotations}` を photo-renderer.ts で定めた（comment は呼ぶ側が 2,000 字で切り、annotations は `summarizeAnnotations` の結果）。4.3 は `toPhotoTextEntry`・`measurePhoto` と同じ文字の欄の形で結果を作る。注釈付きの縮小画像が取り出せないときは原画像に替えず `unavailable`
