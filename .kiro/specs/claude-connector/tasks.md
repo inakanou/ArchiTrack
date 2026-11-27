@@ -78,7 +78,7 @@
   - _Boundary: ConnectorGuard_
   - _Requirements: 2.1, 2.3, 2.4, 2.5, 2.6, 2.7, 3.4_
 
-- [ ] 2.2 (P) 結果の大きさの計測と詰め方、続きの手掛かりを作る
+- [x] 2.2 (P) 結果の大きさの計測と詰め方、続きの手掛かりを作る
   - 文字と画像の base64 を合わせて数え、145,000 文字の予算まで項目を順に詰める
   - 続きの手掛かりを、操作の名前・対象の鍵・offset で作り、形の誤り・別の操作や別の対象の手掛かり・一覧で 50 の倍数でない offset を拒む
   - 1 件の文字の欄を 2,000 字で切り、切った欄の名前を返す
@@ -389,3 +389,4 @@
 - 1.4：`recordPermissionCheckFailure(actorId, perm, ip, ua, prismaClient?, { externalClientId })` は異常の観測（`observeSecurityAnomaly` の permission_denied）を呼ばない。ConnectorGuard（2.1）は観測を自分で呼ぶ。`recordProjectScopeDenied` は内部で scope_denied の観測を呼ぶ。ip・userAgent は string なので、null は `'unknown'` に替えて渡す
 - 1.6：`ResultBudget`・`RunToolDeps` の型は `backend/src/connector/connector.types.ts` にある（依存の向き types → budget → tools のため）。2.2 の result-budget.ts と 2.6 の run-tool.ts はここから import して実装し、書き直さない。`toAuditRequestContext` は既存の RequestContext に合わせて ip と userAgent だけを写す
 - 1.7：https を求めるのは NODE_ENV が development と test 以外のすべて（空・未設定を含む。client-registry の NON_PRODUCTION_ENVS と同じ）。`allowedHosts` は Host の検査用の資源のホスト名だけで、Origin の検査の一覧（claude.ai・claude.com を足す）は 3.1・3.2 が作る
+- 2.2：`createResultBudget({tool, target, paging})` は 1 回の呼び出しの 1 つの操作と対象に結び付く。runTool（2.6）は `measure`（または `measureResult`）だけを使い、cursor は各操作が自分の budget で作り受ける。一覧の 3 操作は pack を使わず 50 件を取って `encodeCursor(offset + 50)`（`paging: 'list'`）。pack は全件を固定の順で渡す前提で、get_site_survey の 1 回 50 枚は操作の側で `items.slice(0, offset + 50)` と `startOffset = offset` で守る。target の配列（状態など）は並べ替えてから渡す。measure は UTF-16 の単位、2,000 字の切り詰めは符号位置で数える
