@@ -189,3 +189,91 @@ _2026-11-27、`/kiro-validate-gap claude-connector`。対象は requirements.md�
 6. nginx を経由する `/mcp` のタイムアウトとバッファリング（Streamable HTTP の応答の流し方）。Railway のエッジの 2 段を含む。
 7. Host・Origin の検査の許可の一覧を、Railway の環境ごとに作る方法。
 8. 注釈（Fabric の JSON）の種類ごとに、取り出す文字・寸法の対応表。
+
+---
+
+# 設計の段階の調べもの（2026-11-27、`/kiro-spec-design claude-connector`）
+
+## Summary
+- **Feature**: `claude-connector`
+- **Discovery Scope**: New Feature（Complex Integration）。full の discovery を行った
+- **Key Findings**:
+  - SDK v2 の `createMcpHandler(factory)` は要求ごとにサーバーを作る。`legacy: 'stateless'` で、2025 年代のプロトコルの Claude を受けられる
+  - 範囲の不足は、SDK の `scopeChallenge` による HTTP 403 `insufficient_scope` で返すと、Claude が再同意を促して同じ呼び出しをやり直す。`isError` では認証をやり直さない
+  - nginx の共通の中継の設定は Host を書き換えないため、Host の検査には `/mcp` の location での `proxy_set_header Host $host` が要る
+
+## Research Log
+
+### MCP SDK v2 の組み込み
+- **Sources Consulted**: https://ts.sdk.modelcontextprotocol.io/v2/ 、npm の tarball（server 2.4.0・node 2.1.2・express 2.0.2）、https://claude.com/docs/connectors/building/lazy-authentication.md 、https://claude.com/docs/connectors/building/testing.md
+- **Findings**:
+  - `toNodeHandler(handler)(req, res, req.body)`。第 3 引数に関数を渡すと捨てられるため、`app.post('/mcp', node)` とは直接つながない
+  - `AuthInfo` は `{token, clientId, scopes, expiresAt?, resource?, resourceMetadataUrl?, extra?}`。操作の中では `ctx.http?.authInfo` で読む
+  - `registerTool` は zod v4 のスキーマをそのまま受ける。`isError` の文は、投げた例外の文がそのまま LLM に届く
+  - `responseMode: 'json'` にすると、途中の通知は捨てられ、SSE を使わない
+  - Host・Origin の検査はホスト名だけで比べる。`X-Forwarded-Host` は見ない。Origin の無い要求は通る
+  - `@modelcontextprotocol/node` は hono と @hono/node-server に依存する
+- **Implications**: 経路だけの `express.json`、`req.auth` の組み立て、例外の文を安全な文に替える部品（ToolErrors）、nginx の Host の設定が要る
+
+### 未確認のまま実装で確かめる点
+- Claude が `/mcp` の 429 をどう扱うか（再試行するか、Retry-After を守るか）
+- 画像の base64 を 15 万文字の上限に数えるか。設計では数える側に倒した
+- Origin の許可の一覧（公開のホスト、claude.ai、claude.com）で Claude の要求を弾かないか
+- `@modelcontextprotocol/server` が持つ zod と、手元の zod 4.6 が一本にまとまるか（`npm ls zod`）
+
+## Architecture Pattern Evaluation
+
+| Option | Description | Strengths | Risks / Limitations | Notes |
+|--------|-------------|-----------|---------------------|-------|
+| ゲートウェイ＋操作の表（採用） | connector の層の `runTool` が、判定・出力の記録・大きさ・エラーを全操作に強制する | 漏れを試験で見つけやすい。画面の経路に影響しない | 判定の規則が route 側と二重になる | 同じ ProjectScopeService を使い、試験で食い違いを抑える |
+| route の判定部品を外部アプリにも対応させる | `requireProjectScope` を広げる | 新しい判定が要らない | MCP の 1 本の窓口に route 単位の判定が合わない。画面の経路への影響が広い | 採らない |
+
+## Design Decisions
+
+### Decision: 1 回限りのアップロード先を DB の表で持つ
+- **Context**: 9.2・9.5・9.9・9.10。R2 の presigned URL は期限まで何度でも使え、大きさの上限も付けられない
+- **Alternatives Considered**:
+  1. Redis の TTL と GETDEL
+  2. DB の表と条件つきの更新
+- **Selected Approach**: 2。トークンの SHA-256 を一意の鍵にし、状態の遷移を条件つきの更新で 1 回に限る
+- **Rationale**: 上げたファイルは期限（5 分）の後も、登録まで最長 1 時間待つ。持ち主・案件・用途・状態の判定と後始末を、1 か所で扱える
+- **Trade-offs**: 表とマイグレーションが 1 つ増える
+- **Follow-up**: 受け取りの同時実行（同じトークンの 2 つの PUT）を統合の試験で確かめる
+
+### Decision: 登録に失敗したらアップロード先を戻す
+- **Context**: 10.3・10.12。入力の誤りで登録に失敗するたびに、原本を上げ直させない
+- **Selected Approach**: `claim` で `CLAIMED` にし、失敗なら `UPLOADED` に戻す。成功なら `CONSUMED`
+- **Trade-offs**: 1 時間の中なら同じ原本でやり直せる。一度使った識別子（`CONSUMED`）は使えない
+
+### Decision: 範囲の不足は step-up の 403、回数の超過は既存の 429
+- **Context**: 2.2・4.4
+- **Selected Approach**:
+  - 書き込みの操作に `scopeChallenge: requireScopes('write')` を付ける
+  - 回数の超過は `protect()` の 429 と `Retry-After` のままにする
+- **Rationale**: Claude は 403 `insufficient_scope` でだけ再同意を促す。429 は user-authentication の要件51 の形を変えない
+- **Follow-up**: Claude の 429 の扱いを実機で確かめる
+
+### Decision: 画像の大きさは base64 で 120,000 文字以下にする
+- **Context**: 4.1・6.7
+- **Selected Approach**: 長辺 1024px・品質 80 から、768px・品質 70、512px・品質 60 の順に縮める。それでも超えれば外す
+- **Rationale**: 画像を上限に数えるかが未確認のため、数える側に倒す
+
+## Synthesis
+- **一般化**
+  - 11 の操作は「判定→業務のサービス→出力の記録→大きさ」の同じ形をとる。これを `ToolDefinition` と `runTool` に一般化した
+  - 第 2 段の操作も同じ表に足せる（実装は第 1 段の 11 件だけ）
+- **作るか採るか**
+  - MCP の窓口は公式 SDK v2 を採った
+  - Host の検査は `@modelcontextprotocol/express` を採った
+  - 署名付き URL は既存の SignedUrlService を使う
+  - 1 回限りのアップロード先は作った。R2 では満たせないため
+- **簡素化**
+  - Redis を使わず、DB の表だけで済ませた
+  - 新しい環境変数を作らず、`OAUTH_RESOURCE_URL` から公開の origin を作る
+  - 操作ごとの専用のサービスを作らず、tools のファイルが業務のサービスを直接呼ぶ
+
+## Risks & Mitigations
+- SDK v2 の新しさ：版を固定し、要求ごとのサーバーと操作の名前の固定の試験で守る
+- Claude の実機の挙動（429、画像、Origin）：公開の環境で、利用者の操作で確かめる（user-authentication タスク70.2 の前例）
+- 判定の二重化：ConnectorGuard の試験で、画面の経路と同じ範囲内・範囲外の利用者を使う
+- estimate-request タスク127 が先に要る：tasks で、受領見積書の登録の操作の前に置く
