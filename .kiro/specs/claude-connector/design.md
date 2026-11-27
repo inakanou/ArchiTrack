@@ -140,18 +140,17 @@ backend/src/connector/
 ├── tool-errors.ts                  # 操作のエラーの文と、例外の安全な変換（4.3, 4.5, 3.6）
 ├── annotation-summary.ts           # 注釈の JSON → 種類・文字・寸法（6.4）
 ├── photo-renderer.ts               # 注釈付きの縮小画像・原画像の縮小・上限に収まらないときの外し（6.3, 6.5-6.7）
-├── tools/
+├── tools/                          # 操作の群ごとに、操作のファイルと入力のスキーマのファイル（*.schemas.ts）を対にする（並行の実装で同じファイルを触らない）
 │   ├── project-tools.ts            # list_projects, get_project（5.*）
 │   ├── site-survey-tools.ts        # list_site_surveys, get_site_survey, get_survey_photos, get_survey_photo_original_urls（6.*, 7.*）
 │   ├── similar-price-tools.ts      # search_similar_prices（8.*）
 │   ├── received-quotation-tools.ts # list_received_quotations, get_received_quotation, register_received_quotation（10.*, 11.*）
 │   └── upload-tools.ts             # create_upload_slot（9.1, 9.2, 9.8）
+│   └── *.schemas.ts                # 上の各ファイルと対の入力のスキーマ（connector 専用の JSON 向け）
 ├── upload/
 │   ├── upload-slot.service.ts      # 発行・受け取り・使用の取得と戻し・持ち主の判定（9.*, 10.2, 10.3）
 │   ├── upload.routes.ts            # PUT /connector-uploads/:slotId（本文を読む前の照合、送信元 IP ごとの回数制限。9.4-9.7）
 │   └── upload-cleanup.job.ts       # 発行から 1 時間を過ぎたものの後始末（9.9）
-└── schemas/
-    └── connector-tool.schemas.ts   # 各操作の入力の zod スキーマ（既存の業務のスキーマを組み合わせる）
 backend/prisma/migrations/<timestamp>_connector_upload_slots/migration.sql
 ```
 
@@ -510,7 +509,7 @@ export interface ResultBudget {
 | Requirements | 3.6, 4.3, 4.5 |
 
 - 入力の検査は、SDK が登録の `inputSchema` で行う。検査に通らないと SDK が `isError` にし、欄の場所と理由を返す（4.3）
-  - スキーマは connector 専用の JSON 向けのもの（`connector-tool.schemas.ts`）で、日本語の文を持つ
+  - スキーマは connector 専用の JSON 向けのもの（操作の群ごとの `tools/*.schemas.ts`）で、日本語の文を持つ
   - 上限の値は既存の業務の定数（`LINE_ITEM_FIELD_LIMITS` など）を使い、`z.preprocess` は使わない（操作の一覧の JSON Schema への変換を崩さないため）
 - 業務のサービスの検査のエラー（`ValidationError`・`ReadingConfirmedAtInvalidError` など）は、`fields` を持つ `VALIDATION_FAILED` に替える
 - 文の決まり：
@@ -884,18 +883,26 @@ model ConnectorUploadSlot {
   - 出力の記録と監査の `externalClientId`
   - アップロード先：発行→受け取り→登録、2 度目の受け取りの 409、期限の後の 409、10MB 超の 413、種類の 415、別の利用者の識別子、登録の失敗の後のやり直し
   - 後始末の関数を時刻を進めて直接呼ぶ（9.9）
-- **E2E**（Playwright。`oauth-consent-flow.ts` で接続し、JSON-RPC を `/mcp` へ送る）
-  - 読み取りの接続で、案件→現場調査→写真→原寸の URL の順に読み、監査ログの画面に外部アプリの名称で出力が並ぶ
-  - 書き込みの接続で、アップロード先の発行→PUT→受領見積書の登録を行い、受領見積書の画面に経路「ArchiBench」と指紋が出る
-  - 読み取りの接続で書き込みの操作を呼ぶと 403 の step-up になる
-  - 範囲外の案件は存在しないと同じになる
+- **E2E**（Playwright。`oauth-consent-flow.ts` で接続し、JSON-RPC を `/mcp` へ送る。brief の「要件は E2E で確かめて完了とする」に従い、利用者から見える振る舞いの受入基準は E2E で確かめる。2026-11-27 の利用者の判断）
+  - 接続と窓口：保護されたリソースの情報、401（トークンなし・画面用のトークン）、操作の一覧と範囲、権限なし、権限を外した後の次の操作、書き込みの step-up、更新・削除の操作が無いこと（1.1-1.5, 2.2, 2.3, 2.6, 2.7, 10.13）
+  - 案件：一覧の検索と状態、詳細、論理削除、範囲外、出力の記録と範囲外の記録が監査ログの画面に外部アプリの名称つきで並ぶこと（2.1, 2.4, 3.1, 3.4, 3.7, 5.1-5.3）
+  - 現場調査と写真：一覧、詳細の続き、写真のまとめ取り（注釈あり・なし）、親の食い違い、原寸の URL のまとめ取りと取り出し、結果の大きさ（2.5, 4.1, 4.2, 6.1-6.5, 7.1, 7.2, 7.4, 7.5）
+  - 似た単価：画面の API と同じ候補、入力の誤り（4.3, 8.1-8.4）
+  - 受領見積書の読み取り：一覧と詳細、論理削除、同じ指紋の件数（11.1-11.4）
+  - アップロード先：発行、PUT、2 度目の拒否、種類と大きさ、別の利用者、発行の監査、nginx を通した早い拒否（3.3, 9.1, 9.2, 9.4-9.8, 9.10）
+  - 登録：確認済みと未確認、日時の誤り、二重登録、原本の添付、行のキーと金額と端数調整、受領見積書の画面の経路「ArchiBench」と指紋、作成の監査の外部アプリ（3.2, 10.1-10.11）
 - **要求の数の試験**（統合）：写真 10 枚の調査で、詳細（1 回）→写真（10 枚を `remainingImageIds` で続け、5 回以内）→原寸の URL（1 回）の作業が、初めの接続の要求を除いて 7 回以内の呼び出しで済むこと
 - **受け口の早い拒否**（統合と E2E）：`proxy_request_buffering off` の経路で、backend が本文を読まずに返す 401・404・411・413・415 が、nginx の 502 ではなくその応答のまま PC に届くこと
-- **E2E の対象外に登録する見込み**（理由は統合・単体の試験で裏付ける）
+- **E2E の対象外に登録する受入基準**（E2E で起こせないものだけ。理由は統合・単体の試験で裏付ける）
+  - 1.6：試験の環境は外部アプリの設定が有効。設定なしの起動は統合の試験で確かめる
+  - 1.7：要求ごとのサーバーは外から観測できない。単体と統合の試験で確かめる
+  - 3.5・3.6：急増の検知の数とログの中身は画面に出ない。統合の試験で確かめる
+  - 4.4：E2E は回数制限を外して動く。統合の試験で確かめる
+  - 4.5・6.6・10.12：失敗の注入が要る。統合の試験で確かめる
+  - 6.7：384px でも 60,000 文字を超える画像は作れない。単体の試験で確かめる
   - 7.3：ローカルのストレージは期限を持たない。R2 の署名の期限は単体の試験で確かめる
   - 9.3・9.11：本番の設定。単体の試験で確かめる
   - 9.9：時刻の経過。統合の試験で確かめる
-  - 4.5：サーバーの側の失敗の注入。統合の試験で確かめる
 
 ## Security Considerations
 - **トークンの素通し**：MCP の仕様は、他の資源向けのトークンの受け取りと転送を禁じる。窓口は `OAUTH_RESOURCE_URL` を audience とするトークンだけを受け（既存の検証）、業務のサービスへトークンを渡さない
