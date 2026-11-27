@@ -121,7 +121,7 @@
 
 - [ ] 3. 窓口：保護されたリソースの情報・/mcp・nginx
 
-- [ ] 3.1 connector の載せ方を作り、保護されたリソースの情報を認証なしで返す
+- [x] 3.1 connector の載せ方を作り、保護されたリソースの情報を認証なしで返す
   - connector の経路を載せる関数を作り、アプリの組み立てで、外部アプリの設定が有効なときだけ、全体の本文の解析より前に呼ぶ（この時点では保護されたリソースの情報だけを載せる）
   - 資源の URL・認可サーバー・使える範囲（読み取り・書き込み）・ヘッダーでのトークンの渡し方・資源の名前を返す
   - 設定が有効なときに認証なしで期待どおりの本文が返り、無効なときは経路が無いことを統合の試験で確かめた状態になる
@@ -394,3 +394,4 @@
 - 2.4：`summarizeAnnotations(data: unknown)` は design の `readonly AnnotationItem[]` ではなく `{items, truncated, originalCount}` を返す（切ったことと元の件数を示すため）。4.2・4.3 はこの形を使う。壊れたデータは例外を投げず空の一覧か `other` にする
 - 2.5：`SurveyImageRecord {id, originalPath, annotatedThumbnailPath, comment, annotations}` を photo-renderer.ts で定めた（comment は呼ぶ側が 2,000 字で切り、annotations は `summarizeAnnotations` の結果）。4.3 は `toPhotoTextEntry`・`measurePhoto` と同じ文字の欄の形で結果を作る。注釈付きの縮小画像が取り出せないときは原画像に替えず `unavailable`
 - 2.6：`runTool` と `defineTool` は backend/src/connector/run-tool.ts にある（design の 132 行の connector.types.ts ではない。循環の import を避けるため）。読み取りの操作が `export: null` を返すと INTERNAL でデータを返さない。失敗のログには userId を足す。service の 404・409 は INTERNAL のままなので、各操作（4.x〜6.x）が必要なら自分で替える
+- 3.1：`mountConnector(app, mounted, deps)` は backend/src/connector/mount-connector.ts。`ConnectorDeps` は今 `{ nodeEnv }` だけで、3.2 が操作の一覧、5.3 がアップロードの部品を足す。`MountedExternalAppOAuth` に `issuer` を足した（oauth/provider.ts）。app.ts 全体の起動では client-registry が先に http を拒むので、connector の設定の誤りは mountConnector の直の呼び出しで確かめる

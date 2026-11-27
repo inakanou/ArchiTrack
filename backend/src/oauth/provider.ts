@@ -95,6 +95,8 @@ export interface OAuthProviderHost {
 export interface MountedExternalAppOAuth extends OAuthProviderHost {
   readonly connectionService: ExternalAppConnectionService;
   readonly clientRegistry: ExternalAppClientRegistry;
+  /** 認可サーバーの識別子（`OAUTH_ISSUER`。claude-connector の保護されたリソースの情報が示す） */
+  readonly issuer: string;
   readonly resourceUrl: string;
   /** 外部アプリ用トークンの検証（タスク75.1。窓口のミドルウェアが使う） */
   readonly tokenVerifier: ExternalAppTokenVerifier;
@@ -498,6 +500,7 @@ export function mountExternalAppOAuth(
     ...host,
     connectionService,
     clientRegistry,
+    issuer: config.issuer,
     resourceUrl: config.resourceUrl,
     tokenVerifier,
     externalAppAuth,

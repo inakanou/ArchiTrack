@@ -27,6 +27,7 @@ import {
 import { httpsRedirect, hsts } from './middleware/httpsRedirect.middleware.js';
 import { generateCsrfToken } from './middleware/csrf.middleware.js';
 import { mountExternalAppOAuth } from './oauth/provider.js';
+import { mountConnector } from './connector/mount-connector.js';
 import { getStorageType } from './storage/index.js';
 import adminRoutes from './routes/admin.routes.js';
 import adminSettingsRoutes from './routes/admin-settings.routes.js';
@@ -148,6 +149,9 @@ if (externalAppOAuth) {
   mountExternalAppConsentRoutes(app, externalAppOAuth, getPrismaClient());
   // 外部アプリ用の窓口の確認用の経路（要件51.2。業務データを返さない）。設定が無ければ載せない（404 のまま）
   mountExternalAppResourceRoutes(app, externalAppOAuth);
+  // Claude のコネクタ（claude-connector 要件1.1、1.2、1.6）。経路ごとに本文を読むので、全体の本文の解析より前に載せる。
+  // 本番で資源の URL が https でなければ設定のエラーで起動を止める（要件9.3、9.11）
+  mountConnector(app, externalAppOAuth, { nodeEnv: process.env.NODE_ENV });
 }
 
 // Claude Vision API routes (registered BEFORE global body-parser to use route-level 50MB limit)
