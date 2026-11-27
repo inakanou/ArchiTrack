@@ -1,0 +1,191 @@
+# Research & Gap Analysis: claude-connector（第 1 段）
+
+_2026-11-27、`/kiro-validate-gap claude-connector`。対象は requirements.md（要件1〜11、未承認）。作業ツリーの基準は develop 040069fd に roadmap と spec の 2 コミットを足したもの（ブランチ feat/claude-connector-spec）_
+
+## 1. 要約
+
+- **MCP の土台は無い。** MCP の SDK は依存に入っていない。`/mcp` の経路、保護されたリソースの情報（PRM）の配信、nginx の振り分けも無い。
+- **トークンまわりは既にある**（user-authentication #942）。トークンの検証・範囲の確認・利用者ごとの回数制限は、`protect(scope)` が一式で持つ。
+- **業務の処理の多くは、要求に依存せずに呼べる。** ただし取得系の多くは閲覧範囲の判定を持たず、route の `requireProjectScope` に頼っている。そして `requireProjectScope` は `req.user` を前提にしている。このため、要求に依存しない判定部品（権限→閲覧範囲→親の一致）を新しく作るのが中心の作業になる。
+- **新しく作る部品は 3 つ**：1 回限りのアップロード先、注釈の内容の文字への変換、原画像の縮小。
+- **要件の見直しの候補**：工期の欄が無い、現場住所の絞り込みが無い、試験の環境の HTTPS、孤児ファイル、9.9 の値（下の §6）。
+
+## 2. 既存の資産（横断）
+
+### 窓口と認証
+- `mountExternalAppOAuth`（`backend/src/oauth/provider.ts:466-505`）は、設定が無ければ null を返して何も載せない（要件1.6 に使える）。
+- `protect(scope)` は、認証→回数制限（`rl:external-app:user:<id>`）→範囲の順に通す（`backend/src/middleware/external-app-auth.middleware.ts:198-271`）。
+  - 主体は WeakMap に置き、`getExternalAppPrincipal` で読む。主体の形は {userId, clientId, connectionId, scopes}。
+  - 401 の挑戦には `resource_metadata` が載る（同:170-178）。
+- `protectedResourceMetadataUrl()` は `/.well-known/oauth-protected-resource/mcp` を指す（同:93-97）。ただし、そこを配信する経路は無い。
+- 載せ方の前例は `mountExternalAppResourceRoutes`（`/oauth/resource/whoami`、`backend/src/routes/external-app.routes.ts:363-398`）。
+
+### 本文の解析と CSRF・CORS
+- app.ts の順序は、helmet(101) → OAuth provider(121) → cors(123) → compression(136) → 外部アプリの経路(147-151) → `express.json({limit:'5mb'})`(157)。
+  - `/mcp` とアップロードの受け口（raw 10MB）は、本文の解析を専用に置く必要がある。
+- CSRF は経路ごとに掛けている（全体には掛かっていない）。Bearer の窓口は対象外の方針（`backend/src/middleware/csrf.middleware.ts:17-18`）。
+- CORS の origin は FRONTEND_URL だけ。Claude はサーバー間で呼ぶため影響は小さいが、要確認。
+
+### nginx（`frontend/nginx.conf`）
+- 中継しているのは `/csrf-token`・`/.well-known/oauth-authorization-server`・`/oauth/`（本文の上限 64k）・`/api/`（上限 120m）。
+- `/mcp` は SPA の振り先に落ちる。
+- 足すもの：`/mcp`、`/.well-known/oauth-protected-resource/mcp`、アップロードの受け口。
+
+### 権限
+- `getSharedRBACService().hasPermission(userId, perm)` は要求に依存しない（`backend/src/services/rbac.service.ts:251,449`）。キャッシュは 15 分で、世代による無効化がある。
+- 拒否の記録 `recordPermissionCheckFailure` は export されていない（`backend/src/middleware/authorize.middleware.ts:136`）。
+
+### 閲覧範囲
+- 要求に依存しないもの
+  - `ProjectScopeService.evaluateProjectAccess` / `buildProjectScopeWhere`（`backend/src/services/project-scope.service.ts:48,78`）
+  - `findProjectIdOfSurvey` / `findProjectIdOfImage`（`site-survey-project-scope.middleware.ts:38,47`）
+  - `recordProjectScopeDenied`（`backend/src/services/project-scope-denial.service.ts:35-71`）
+- `requireProjectScope`（`project-scope.middleware.ts:89-93`）は `req.user` を前提にしている。外部アプリの経路は `req.user` を設定しない。
+
+### 出力記録
+- `ExportAuditService.record(actorId, {kind, projectId, targetIds, itemCount, externalClientId}, ctx)`（`backend/src/services/export-audit.service.ts:122-183`）が一括で持つもの：
+  - 範囲の判定
+  - 監査 `DATA_EXPORTED`
+  - データ出力の観測（外部アプリ経由も同じ桶で数える）
+- `EXPORT_KINDS`（同:33-53）に MCP の読み取りの種別が無い。`PROJECTLESS_EXPORT_KINDS` にも足す必要がある（似た単価・案件の一覧）。
+
+### 監査ログ
+- AuditLog の表に外部アプリの列は無く、metadata(Json) だけ。表は不変（トリガー）。
+- 画面（`frontend/src/pages/AuditLogs.tsx`、`AuditLogViewer.tsx:317`）は、externalClientId もアプリ名も出していない。
+
+### ストレージ
+- `StorageProvider`（`backend/src/storage/storage-provider.interface.ts:49-125`）に presigned PUT は無い。
+- R2 の署名付き URL は GET だけ。Local は署名も期限も無い公開 URL を返す。
+
+### 1 回限りの資格の前例
+- Redis の `2fa:challenge:<sha256>`（TTL 300 秒）
+- `GETDEL` での消費（`oauth-consent.service.ts:309`）
+- `SET ... EX NX`
+
+### 定期処理
+- Bull の `scheduled-jobs`。前例は external-app-maintenance（毎時 20 分）。
+- NODE_ENV=test では登録しない。統合試験は関数を直接呼ぶ。
+
+### 画像
+- 素のサムネイルは 200×200 の中央切り抜き（`image-processor.service.ts:189-194`）。
+- 注釈付きの縮小画像はブラウザで合成して保存する。寸法はキャンバスの表示寸法のままで不定、JPEG 0.9。
+- サーバーで描く `AnnotatedThumbnailService` は封鎖されている。
+
+## 3. Requirement-to-Asset Map
+
+凡例：**Missing**＝無い、**Unknown**＝調べる、**Constraint**＝既存の制約
+
+| 要件 | 流用できる資産 | 差 |
+|---|---|---|
+| 1 窓口 | `mountExternalAppOAuth`、`protect`、`protectedResourceMetadataUrl`、`clientRegistry`、WeakMap の主体（1.7） | **Missing**：MCP SDK、`/mcp`、PRM の本文、nginx の 2 か所、操作の一覧と範囲の対応表。**Constraint**：PRM のパスに `/mcp` の接尾辞が付く（E2E が値を固定、`e2e/specs/auth/oauth-connections.spec.ts:148`） |
+| 2 許可の判定 | `evaluateProjectAccess`、`hasPermission`、`findProjectIdOf*` | **Missing**：要求に依存しない判定部品。範囲の不足を操作のエラーで返す仕組み（`protect` は HTTP の 403）。**Constraint**：権限は `project:read`・`site_survey:read`・`estimate_request:read`/`:update`・`estimate:update` |
+| 3 出力と監査 | `ExportAuditService.record`、`recordProjectScopeDenied`、`observeSecurityAnomaly` | **Missing**：MCP の出力の種別、URL とアップロード先の発行の記録、書き込みの監査に外部アプリを残す手段（`ReceivedQuotationService.create` は metadata を受けない）、監査画面のアプリ名、`recordPermissionCheckFailure` の export |
+| 4 大きさとエラー | zod の検査の文、各サービスのエラーの型 | **Missing**：15 万文字の制限、ページ送りの共通部品。**Constraint**：429 は MCP の層より前（`protect`）で HTTP として返る |
+| 5 案件 | `ProjectService.getProjects(…, scopeWhere)`、`getProject`、`getRelatedCounts`（調査と受領見積の件数を含む） | **Missing**：現場住所の絞り込み（ProjectFilter に無い）。**Constraint**：Project に「工期」の列が無い（5.2 の見直しが要る） |
+| 6 調査・写真・注釈 | `SiteSurveyService.findByProjectId`/`findById`、`ImageListService.findBySurveyId`、`AnnotationService.findByImageId` | **Missing**：Fabric の JSON から注釈の種類・文字・寸法を取り出す部品、原画像の縮小（fit:inside）。**Constraint**：素のサムネイルは 200px の切り抜きで代わりにならない。注釈付きの縮小画像の寸法は不定 |
+| 7 原寸の URL | `SignedUrlService.getSignedUrlWithValidation(imageId, userId, 'original', 900)`（範囲の判定を含む） | **Missing**：発行の記録。**Constraint**：Local は期限の無い URL なので、7.3 は R2 でしか確かめられない。`validateSurveyAccess` は調査の deletedAt を見ない |
+| 8 似た単価 | `SimilarPriceService.search(query, userId)`、`similarPriceQuerySchema` | **Missing**：出力の種別だけ。差は最も小さい |
+| 9 アップロード先 | Redis の TTL/GETDEL/NX、`computeOriginalFingerprint`、`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE`（private、export が要る）、Bull | **Missing**：資格の発行と消費、受け口（上げるだけ・raw 10MB・HTTPS）、仮置き、掃除のジョブ、持ち主の判定。**Constraint**：presigned PUT が無い。R2 の presigned URL は期限まで何度でも使え、POST policy にも対応しない（§4）。MIME は申告の値で判定している。試験の環境は http |
+| 10 受領見積の登録 | `ReceivedQuotationService.create(context, input, actorId)`：Buffer で受ける、`origin:{kind:'archibench', readingConfirmedAt}` は実装済みで呼び出し元が無い、`DuplicateOriginalError` は既存の ID を持つ、`lineItemSchema` は trim しない | **Missing**：アップロード先から Buffer を取り出して消費すること、監査の外部アプリ。**Constraint**：ストレージへの送信がトランザクションの中にあり、確定が失敗すると孤児のファイルが残る（10.12 は DB 側だけ満たす）。返す明細の ID は `temp-N` |
+| 11 受領見積の読み取り | `findByProjectId(projectId, {include:'all'})`、`findById` | **Missing**：既存の受領見積ごとに「同じ指紋の件数」を数える読み取りの関数（今は create/update の中だけ）。**Constraint**：`findById` は範囲も親の一致も判定しない |
+
+## 4. 外部の調査（2026-11-27）
+
+### MCP の TypeScript SDK
+- v2 系が最新の安定版。
+  - `@modelcontextprotocol/server` 2.4.0（Apache-2.0）
+  - Express 用は `@modelcontextprotocol/express` 2.0.2（express ^4.18 \|\| ^5、依存は cors だけ）
+  - Node 用の変換部は `@modelcontextprotocol/node`
+- 旧来の `@modelcontextprotocol/sdk` 1.32.2（MIT）は v1 系。
+- 脆弱性：
+  - GHSA-jm63-cq47-j5jp（server 2.0.0〜2.2.0、別のクライアントへの応答の漏れ、2.3.0 で修正）
+  - GHSA-345p-7cg4-v4c7（sdk 1.10〜1.25.3、1.26.0 で修正）
+  - GHSA-w48q-cv73-mx4w（DNS rebinding の既定、sdk 1.24.0 で修正）
+- 要求ごとに新しいサーバーを作る `createMcpHandler(factory)` が、漏れへの推奨の対策。共有のインスタンスは 2.3.0 以降で拒まれる。
+- Host・Origin の検査は `hostHeaderValidation`・`originValidation` で行う。
+- `/mcp` に本文の解析を付けない。`createMcpExpressApp()` は 100KiB の上限を足すので使わない。
+- 出典：https://ts.sdk.modelcontextprotocol.io/v2/ 、https://osv.dev/vulnerability/GHSA-jm63-cq47-j5jp 、https://claude.com/docs/connectors/building/files.md
+
+### MCP 仕様（最新 2026-07-28）の認可
+- RFC 9728 の PRM は必須で、`authorization_servers` を 1 件以上入れる。
+- 401 の `WWW-Authenticate` に `resource_metadata` を載せるか、パスを挿入した well-known（`/.well-known/oauth-protected-resource/mcp`）に置く。
+- 範囲の不足は 403 `insufficient_scope`。
+- RFC 8707 の audience の検証は必須（#942 で実装済み）。トークンの素通しは禁止。
+- `offline_access` を PRM の `scopes_supported` に入れない。
+- 出典：https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization
+
+### Claude のカスタムコネクタ
+- 通信：Streamable HTTP を推奨（SSE は非推奨へ移行中）。
+- 上限：ツールの結果は約 15 万文字で、1 回の呼び出しは 240 秒で打ち切られる（claude.ai・Desktop）。
+- 画像：結果に入れられる。大きさの上限はコネクタの文書に記載が無い。
+- PRM：`resource` を利用者が入力した URL と完全一致させる。`authorization_servers` は先頭だけが使われる。
+- 送信元：`160.79.104.0/21`。
+- 承認の確認：readOnly・destructive の hint で変わるが、利用者と組織の設定にもよる。
+- 出典：https://claude.com/docs/connectors/building.md 、https://claude.com/docs/connectors/building/authentication.md 、https://platform.claude.com/docs/en/api/ip-addresses
+
+### R2 の presigned URL
+- 期限まで何度でも使える。POST policy（大きさの範囲）には対応しない。
+- 条件つきの PUT（`If-None-Match: *`）には対応するが、署名に含めたときに強制されるかは未確認。
+- Claude の file transfers（beta）はディレクトリ掲載のコネクタだけで、URL で追加したカスタムコネクタは対象外。
+- 出典：https://developers.cloudflare.com/r2/api/s3/presigned-urls/
+
+## 5. 実装の選択肢
+
+### 案 A：既存の部品を広げる
+- `/oauth/resource/` の経路に MCP の処理を足す。業務の route の判定部品（`requireProjectScope` など）を外部アプリの主体にも対応させる。
+- ✅ 新しいファイルが少ない
+- ❌ 画面用の route の判定に外部アプリの分岐が混ざる。`requireProjectScope` の利用者は多く、影響が広い
+- ❌ MCP の 1 本の窓口に、Express の route 単位の判定は合わない
+
+### 案 B：新しい connector の層を作る
+- `backend/src/connector/`（仮）に次のものを置く。
+  - MCP の窓口（要求ごとのサーバー）
+  - 操作の一覧
+  - 要求に依存しない判定部品（権限→範囲→親の一致→出力記録）
+  - アップロード先
+- 業務のサービスはそのまま呼ぶ。
+- ✅ 責務が分かれ、画面の経路に影響しない
+- ✅ 操作ごとの判定と出力記録を 1 か所で強制できる（漏れを試験で見つけやすい）
+- ❌ 判定の規則が route 側と二重になる（同じ ProjectScopeService を使い、食い違いは試験で抑える）
+
+### 案 C：混合（推奨の候補）
+- 案 B を土台にし、業務のサービスに小さな拡張だけを入れる。
+  - `ReceivedQuotationService.create` の監査に外部アプリを渡す入力
+  - 同じ指紋の件数を数える読み取りの関数
+  - `ExportKind` の追加
+  - `ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE`・`recordPermissionCheckFailure` の export
+  - 監査画面でのアプリ名の表示
+- アップロード先は自前の受け口にする。R2 の presigned PUT では 1 回限りと大きさの上限と SHA-256 の応答（9.4〜9.6）を満たせない。
+  - 受け口では、資格を Redis で 1 回だけ消費し、流し込みの途中で 10MB を強制してから仮置きする。
+- ✅ 判定の一元化と、既存の業務の規則の再利用を両立する
+- ❌ 業務のサービスの改修が複数の spec（estimate-request・user-authentication の監査画面）にまたがる
+
+## 6. 要件への影響（承認の前に見直す候補）
+
+1. **5.2 の「工期」**：Project に工期の列が無い。工期は契約書・工程表が持つ。外すか、出所（例：契約書の工期）を明記する。
+2. **5.1 の「現場住所で絞り込み」**：今の案件の検索は、名称・取引先・担当者だけ。足すか、既存の検索の欄に合わせる。
+3. **9.3 の「HTTPS でだけ」**：試験の環境は http。本番の条件として、試験では確かめ方を決める（例：発行する URL の scheme を設定から作り、本番の設定を単体の試験で確かめる）。
+4. **9.9 の「1 時間」**：要件の段階で利用者の判断を待っている値。
+5. **10.12 の「原本も登録しない」**：今の受領見積の登録は、確定に失敗するとストレージに孤児のファイルを残す。connector の側で補償する（失敗時に消す、または掃除のジョブ）か、estimate-request の既存の不具合として扱うかを決める。
+6. **6.3 の縮小画像**：注釈付きの縮小画像は寸法が不定。15 万文字に収まらないときの扱い（さらに縮める）を設計で決める。
+
+**反映（2026-11-27、利用者の指示「進めて」）**：1〜4・6 は requirements.md に入れた（要件5.1・5.2・6.7・9.3・9.9・9.11）。5 は Adjacent expectations に書き、estimate-request の既存の不具合として connector の実装の前に直す（直し方の形は利用者の判断を待っている）。
+
+## 7. 規模とリスク
+
+- **規模：L（1〜2 週間）**。新しい層（窓口・判定・11 の操作）、アップロードの受け口と掃除のジョブ、業務のサービスの小さな改修 5 か所、nginx と Railway の配備、MCP のクライアントを使った統合試験と E2E。
+- **リスク：Medium〜High**
+  - SDK v2 は新しく、2.3.0 未満に漏れの脆弱性がある（版の固定と、要求ごとのサーバーで抑える）
+  - Claude の実機での確認（PRM の発見、画像の表示）は公開された環境でしかできない（70.2 の検証の前例がある）
+  - 権限と閲覧範囲の判定が route と二重になる
+
+## 8. 設計へ持ち越す調べもの（Research Needed）
+
+1. MCP SDK の具体の版。zod 4・Express 5・ESM（node>=22）との相性と、要求ごとのサーバーの組み立て方。
+2. 範囲の不足（2.2）と回数の超過（4.4）を、HTTP の 403・429 で返すか、MCP の操作のエラーで返すか。Claude がどちらを読めるか。
+3. 画像の縮小の寸法と JPEG の品質（15 万文字・base64 の大きさの目安）。claude.ai の画像の表示の実機確認。
+4. アップロードの受け口の形。HTTP の方法、本文の型、中身の検査（申告の MIME だけか、先頭の数バイトも見るか）、nginx の本文の上限と 413。
+5. 受領見積の登録での孤児ファイルの補償。
+6. nginx を経由する `/mcp` のタイムアウトとバッファリング（Streamable HTTP の応答の流し方）。Railway のエッジの 2 段を含む。
+7. Host・Origin の検査の許可の一覧を、Railway の環境ごとに作る方法。
+8. 注釈（Fabric の JSON）の種類ごとに、取り出す文字・寸法の対応表。
