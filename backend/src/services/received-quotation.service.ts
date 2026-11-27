@@ -527,6 +527,27 @@ export class ReceivedQuotationService {
   }
 
   /**
+   * トランザクションが確定しなかったときに、その処理で送ったファイルを取り除く（補償の処理）
+   *
+   * Requirement 14.8、タスク127.1: 作成とファイルの差し替えは送信をトランザクションの中で行うため、送信の後に
+   * 確定しなければ、どの受領見積書にも結びつかないファイルが残る。取り除きの失敗は記録して続け、呼び出し元が
+   * 元の誤りを投げ直す（取り除きの失敗で元の誤りを隠さない）
+   */
+  private async removeUncommittedUpload(filePath: string | null): Promise<void> {
+    if (filePath === null) {
+      return;
+    }
+    try {
+      await this.storageProvider.delete(filePath);
+    } catch (error) {
+      logger.error(
+        { error, filePath },
+        'Failed to remove file uploaded by an uncommitted received quotation transaction'
+      );
+    }
+  }
+
+  /**
    * ファイルの内容から原本の指紋（sha256 の 16 進の小文字 64 文字）を求める（48.1）。
    * 送り手が申告した値は使わない
    */
@@ -858,128 +879,137 @@ export class ReceivedQuotationService {
     const fileSha256 = input.file ? this.computeFileSha256(input.file) : null;
     const quoteDiscriminator = input.quoteDiscriminator ?? '';
 
-    return await this.prisma.$transaction(async (tx: PrismaTransactionClient) => {
-      // 4. 文脈の解決（タスク113.1）: 見積依頼・案件・業者名・取引先を決める
-      const owner = await this.resolveContext(tx, context, input);
+    // この処理で送ったファイルの格納先。確定しなかったときに取り除く（Requirement 14.8、タスク127.1）
+    const uploaded: { filePath: string | null } = { filePath: null };
+    try {
+      return await this.prisma.$transaction(async (tx: PrismaTransactionClient) => {
+        // 4. 文脈の解決（タスク113.1）: 見積依頼・案件・業者名・取引先を決める
+        const owner = await this.resolveContext(tx, context, input);
 
-      // 4.5 同じ案件の二重登録の判定（D6。タスク113.4）。レコードの作成とファイルの送信より前に置き、
-      // 拒むときは DB にもストレージにも何も残さない（48.3）。ファイルの無いものは判定しない（48.6）
-      const sharedOriginalCount =
-        fileSha256 !== null
-          ? await this.checkDuplicateOriginal(tx, {
-              projectId: owner.projectId,
-              fileSha256,
-              quoteDiscriminator,
-              excludeId: null,
-            })
-          : 0;
-
-      // 5. レコードを作成（Task 61.2: netAmountを受領見積書レベルに永続化）
-      const quotation = await tx.receivedQuotation.create({
-        data: {
-          estimateRequestId: owner.estimateRequestId,
-          projectId: owner.projectId,
-          vendorName: owner.vendorName,
-          tradingPartnerId: owner.tradingPartnerId,
-          name: input.name.trim(),
-          submittedAt: input.submittedAt,
-          filePath: null,
-          fileName: input.file ? input.file.originalName : null,
-          fileMimeType: input.file ? input.file.mimeType : null,
-          fileSize: input.file ? input.file.size : null,
-          fileSha256,
-          netAmount: input.netAmount ?? null,
-          // 台帳の項目（タスク113.3）。見積の区別は送られなければ空（48.2）
-          ...this.pickLedgerColumns(input),
-          quoteDiscriminator,
-          // 読取の確認（D9）。作成は保存前を未確認とみる。経路と日時は入口で決まる（D13・D15）
-          ...decideReadingConfirmation(
-            null,
-            input.readingStatus,
-            false,
-            actorId,
-            confirmationOptions
-          ),
-        },
-        include: {
-          lineItems: {
-            orderBy: { sortOrder: 'asc' },
-          },
-          readingConfirmedBy: READING_CONFIRMED_BY_SELECT,
-        },
-      });
-
-      // 6. 明細行データの一括保存 (Requirements: 14.2)
-      // Task 61.2: netAmountは受領見積書レベルに移動したため、明細行には含めない
-      if (lineRows.length > 0) {
-        await tx.receivedQuotationLineItem.createMany({
-          data: lineRows.map((row) => ({ receivedQuotationId: quotation.id, ...row })),
-        });
-      }
-
-      // 6.5 監査ログの記録（Requirement 14.7、タスク111.1）。データベースの変更の後、巻き戻らない
-      // ストレージへの送信（手順 7）の前に置き、記録の失敗ではファイルを送らずに巻き戻す。
-      // 協力業者の金額（netAmount・明細行の中身）とファイルの格納先は社外秘のため入れない
-      await this.auditLogService.createLog(
-        {
-          action: 'RECEIVED_QUOTATION_CREATED',
-          actorId,
-          targetType: RECEIVED_QUOTATION_TARGET_TYPE,
-          targetId: quotation.id,
-          before: null,
-          after: {
-            estimateRequestId: quotation.estimateRequestId,
-            name: quotation.name,
-            submittedAt: quotation.submittedAt.toISOString(),
-            fileName: quotation.fileName,
-            lineItemCount: correctedLineItems?.length ?? 0,
-            ...ledgerAuditFields(quotation),
-          },
-        },
-        tx
-      );
-
-      // 7. ファイルをアップロードしてパスを更新
-      // 格納先の書き込みで更新日時が進むため、応答にはその後の値を返す（続けての編集が楽観的排他で
-      // 競合しないように。タスク114.1）
-      let filePath: string | null = null;
-      let updatedAt = quotation.updatedAt;
-      if (input.file) {
-        filePath = await this.uploadFile(owner, quotation.id, input.file);
-
-        const withFilePath = await tx.receivedQuotation.update({
-          where: { id: quotation.id },
-          data: { filePath },
-        });
-        updatedAt = withFilePath.updatedAt;
-      }
-
-      // 8. 明細行を含む完全なレコードを返却
-      const lineItemInfos: LineItemInfo[] = (quotation.lineItems || []).map((li) =>
-        this.toLineItemInfo(li)
-      );
-
-      // createMany後の明細行を取得するために再取得は不要（correctedLineItemsから構築）
-      // Task 61.2: netAmountは明細行から除外（受領見積書レベルに移動）
-      const resultLineItems: LineItemInfo[] =
-        lineRows.length > 0
-          ? lineRows.map((row, index) =>
-              this.toLineItemInfo({
-                id: `temp-${index}`, // IDはDB生成値だがcreateManyでは取得不可
-                receivedQuotationId: quotation.id,
-                ...row,
+        // 4.5 同じ案件の二重登録の判定（D6。タスク113.4）。レコードの作成とファイルの送信より前に置き、
+        // 拒むときは DB にもストレージにも何も残さない（48.3）。ファイルの無いものは判定しない（48.6）
+        const sharedOriginalCount =
+          fileSha256 !== null
+            ? await this.checkDuplicateOriginal(tx, {
+                projectId: owner.projectId,
+                fileSha256,
+                quoteDiscriminator,
+                excludeId: null,
               })
-            )
-          : lineItemInfos;
+            : 0;
 
-      return {
-        quotation: this.toReceivedQuotationInfoWithLineItems(
-          { ...quotation, filePath: filePath ?? quotation.filePath, updatedAt },
-          resultLineItems
-        ),
-        sharedOriginalCount,
-      };
-    });
+        // 5. レコードを作成（Task 61.2: netAmountを受領見積書レベルに永続化）
+        const quotation = await tx.receivedQuotation.create({
+          data: {
+            estimateRequestId: owner.estimateRequestId,
+            projectId: owner.projectId,
+            vendorName: owner.vendorName,
+            tradingPartnerId: owner.tradingPartnerId,
+            name: input.name.trim(),
+            submittedAt: input.submittedAt,
+            filePath: null,
+            fileName: input.file ? input.file.originalName : null,
+            fileMimeType: input.file ? input.file.mimeType : null,
+            fileSize: input.file ? input.file.size : null,
+            fileSha256,
+            netAmount: input.netAmount ?? null,
+            // 台帳の項目（タスク113.3）。見積の区別は送られなければ空（48.2）
+            ...this.pickLedgerColumns(input),
+            quoteDiscriminator,
+            // 読取の確認（D9）。作成は保存前を未確認とみる。経路と日時は入口で決まる（D13・D15）
+            ...decideReadingConfirmation(
+              null,
+              input.readingStatus,
+              false,
+              actorId,
+              confirmationOptions
+            ),
+          },
+          include: {
+            lineItems: {
+              orderBy: { sortOrder: 'asc' },
+            },
+            readingConfirmedBy: READING_CONFIRMED_BY_SELECT,
+          },
+        });
+
+        // 6. 明細行データの一括保存 (Requirements: 14.2)
+        // Task 61.2: netAmountは受領見積書レベルに移動したため、明細行には含めない
+        if (lineRows.length > 0) {
+          await tx.receivedQuotationLineItem.createMany({
+            data: lineRows.map((row) => ({ receivedQuotationId: quotation.id, ...row })),
+          });
+        }
+
+        // 6.5 監査ログの記録（Requirement 14.7、タスク111.1）。データベースの変更の後、巻き戻らない
+        // ストレージへの送信（手順 7）の前に置き、記録の失敗ではファイルを送らずに巻き戻す。
+        // 協力業者の金額（netAmount・明細行の中身）とファイルの格納先は社外秘のため入れない
+        await this.auditLogService.createLog(
+          {
+            action: 'RECEIVED_QUOTATION_CREATED',
+            actorId,
+            targetType: RECEIVED_QUOTATION_TARGET_TYPE,
+            targetId: quotation.id,
+            before: null,
+            after: {
+              estimateRequestId: quotation.estimateRequestId,
+              name: quotation.name,
+              submittedAt: quotation.submittedAt.toISOString(),
+              fileName: quotation.fileName,
+              lineItemCount: correctedLineItems?.length ?? 0,
+              ...ledgerAuditFields(quotation),
+            },
+          },
+          tx
+        );
+
+        // 7. ファイルをアップロードしてパスを更新
+        // 格納先の書き込みで更新日時が進むため、応答にはその後の値を返す（続けての編集が楽観的排他で
+        // 競合しないように。タスク114.1）
+        let filePath: string | null = null;
+        let updatedAt = quotation.updatedAt;
+        if (input.file) {
+          filePath = await this.uploadFile(owner, quotation.id, input.file);
+          uploaded.filePath = filePath;
+
+          const withFilePath = await tx.receivedQuotation.update({
+            where: { id: quotation.id },
+            data: { filePath },
+          });
+          updatedAt = withFilePath.updatedAt;
+        }
+
+        // 8. 明細行を含む完全なレコードを返却
+        const lineItemInfos: LineItemInfo[] = (quotation.lineItems || []).map((li) =>
+          this.toLineItemInfo(li)
+        );
+
+        // createMany後の明細行を取得するために再取得は不要（correctedLineItemsから構築）
+        // Task 61.2: netAmountは明細行から除外（受領見積書レベルに移動）
+        const resultLineItems: LineItemInfo[] =
+          lineRows.length > 0
+            ? lineRows.map((row, index) =>
+                this.toLineItemInfo({
+                  id: `temp-${index}`, // IDはDB生成値だがcreateManyでは取得不可
+                  receivedQuotationId: quotation.id,
+                  ...row,
+                })
+              )
+            : lineItemInfos;
+
+        return {
+          quotation: this.toReceivedQuotationInfoWithLineItems(
+            { ...quotation, filePath: filePath ?? quotation.filePath, updatedAt },
+            resultLineItems
+          ),
+          sharedOriginalCount,
+        };
+      });
+    } catch (error) {
+      // 入力の検証・二重登録・確定の失敗などで確定しなかった。送ったファイルを取り除き、元の誤りを返す
+      await this.removeUncommittedUpload(uploaded.filePath);
+      throw error;
+    }
   }
 
   /**
@@ -1173,8 +1203,12 @@ export class ReceivedQuotationService {
     const newFileSha256 =
       input.file && !input.removeFile ? this.computeFileSha256(input.file) : null;
 
-    const { result, staleFilePath } = await this.prisma.$transaction(
-      async (tx: PrismaTransactionClient) => {
+    // この処理で送ったファイルの格納先。確定しなかったときに取り除く（Requirement 14.8、タスク127.1）。
+    // 差し替え前のファイルは確定の後にだけ取り除く（手順 7）ので、確定しなければ残る
+    const uploaded: { filePath: string | null } = { filePath: null };
+    let committed: { result: SaveResult; staleFilePath: string | null };
+    try {
+      committed = await this.prisma.$transaction(async (tx: PrismaTransactionClient) => {
         // 1. 受領見積書の存在確認
         const quotation = await tx.receivedQuotation.findUnique({
           where: { id },
@@ -1264,6 +1298,7 @@ export class ReceivedQuotationService {
         } else if (input.file) {
           // 新しいファイルのアップロード（格納先は文脈で決まる。D3）
           newFilePath = await this.uploadFile(owner, id, input.file, oldFilePath);
+          uploaded.filePath = newFilePath;
           updateData.filePath = newFilePath;
           updateData.fileName = input.file.originalName;
           updateData.fileMimeType = input.file.mimeType;
@@ -1349,8 +1384,13 @@ export class ReceivedQuotationService {
               ? oldFilePath
               : null,
         };
-      }
-    );
+      });
+    } catch (error) {
+      // 楽観的排他の競合・二重登録・確定の失敗などで確定しなかった。送ったファイルを取り除き、元の誤りを返す
+      await this.removeUncommittedUpload(uploaded.filePath);
+      throw error;
+    }
+    const { result, staleFilePath } = committed;
 
     // 7. 旧ファイルの削除は、トランザクションが確定した後に行う（確定に失敗したときに旧ファイルを失わない）
     if (staleFilePath) {

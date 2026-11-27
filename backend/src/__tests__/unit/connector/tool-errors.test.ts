@@ -6,7 +6,8 @@
  * Design: ToolErrors
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import pino from 'pino';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { ValidationError } from '../../../errors/apiError.js';
@@ -25,6 +26,11 @@ import {
   fromServiceError,
   fromUnknown,
 } from '../../../connector/tool-errors.js';
+import { captureException } from '../../../utils/sentry.js';
+
+vi.mock('../../../utils/sentry.js', () => ({ captureException: vi.fn() }));
+
+const captureExceptionMock = vi.mocked(captureException);
 
 const ALL_CODES: readonly ConnectorErrorCode[] = [
   'NOT_FOUND',
@@ -43,7 +49,10 @@ const SIGNED_URL =
 const STORAGE_KEY = 'received-quotations/11111111-2222-3333-4444-555555555555/original.pdf';
 const SQL_TEXT =
   'SELECT "id", "token_hash" FROM "external_app_tokens" WHERE "token_hash" = $1 LIMIT 1';
-const UPLOAD_URL = 'https://api.example.com/connector/uploads/slot-1?token=upl_9f8e7d6c5b4a3210';
+const UPLOAD_URL = 'https://api.example.com/connector-uploads/3f2b8c1e-7d4a-4c6b-9e1f-2a3b4c5d6e7f';
+/** アップロードのトークン（不透明な base64url の値）と、前置きつきのトークン */
+const UPLOAD_TOKEN = 'Zk3pQ9vX2mL7tR4wB8nC1yH6sD0aE5uJ_gK-oF3iV2c';
+const PREFIXED_TOKEN = 'upl_9f8e7d6c5b4a3210';
 
 const LEAKY_FRAGMENTS = [
   SECRET_TOKEN,
@@ -55,8 +64,25 @@ const LEAKY_FRAGMENTS = [
   'external_app_tokens',
   'token_hash',
   'SELECT',
-  'upl_9f8e7d6c5b4a3210',
+  PREFIXED_TOKEN,
+  UPLOAD_TOKEN,
+  'connector-uploads/',
   'https://',
+];
+
+/** 要件 3.6 の値（トークン・署名付き URL・アップロード先の URL）。ログと Sentry にも出てはならない */
+const REQ_3_6_FRAGMENTS = [
+  SECRET_TOKEN,
+  'eyJhbGciOiJIUzI1NiJ9',
+  SIGNED_URL,
+  'r2.example.com',
+  'X-Amz-Signature=deadbeefcafebabe',
+  'deadbeefcafebabe',
+  'AKIAEXAMPLE',
+  UPLOAD_URL,
+  'connector-uploads/3f2b8c1e',
+  UPLOAD_TOKEN,
+  PREFIXED_TOKEN,
 ];
 
 function makeLogger() {
@@ -85,17 +111,20 @@ function leakyExceptions(): unknown[] {
     message: `Bearer ${SECRET_TOKEN}`,
     url: UPLOAD_URL,
     key: STORAGE_KEY,
+    uploadToken: UPLOAD_TOKEN,
   };
   return [
     new Error(`token ${SECRET_TOKEN} rejected`),
     new Error(`fetch failed: ${SIGNED_URL}`),
     new Error(`NoSuchKey: ${STORAGE_KEY}`),
     new Error(`syntax error at or near "FROM" in ${SQL_TEXT}`),
-    new TypeError(`Cannot read properties of undefined (reading '${UPLOAD_URL}')`),
+    new TypeError(
+      `Cannot read properties of undefined (reading '${UPLOAD_URL}') with ${PREFIXED_TOKEN}`
+    ),
     withCause,
     prismaError,
     objectWithSecrets,
-    `${SECRET_TOKEN} ${SIGNED_URL}`,
+    `${SECRET_TOKEN} ${SIGNED_URL} ${UPLOAD_TOKEN}`,
     null,
     undefined,
     42,
@@ -270,12 +299,38 @@ describe('fromServiceError（業務のサービスの検査のエラー）', () 
 });
 
 describe('fromUnknown（予期しない例外）', () => {
+  let loggerOptions: Pick<pino.LoggerOptions, 'redact' | 'serializers' | 'hooks'>;
+  let lines: string[];
+  let realLogger: pino.Logger;
+
+  /** 書かれたログの行（JSON） */
+  const entries = (): Record<string, unknown>[] =>
+    lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+  const output = (): string => lines.join('');
+
+  beforeAll(async () => {
+    // 共通の設定（vitest.setup.ts）はロガーをモックに置き換えるため、本物の伏せる設定を読む
+    const actual = await vi.importActual<typeof import('../../../utils/logger.js')>(
+      '../../../utils/logger.js'
+    );
+    loggerOptions = {
+      redact: actual.loggerRedaction,
+      serializers: actual.loggerSerializers,
+      hooks: actual.loggerHooks as pino.LoggerOptions['hooks'],
+    };
+  });
+
+  beforeEach(() => {
+    captureExceptionMock.mockClear();
+    lines = [];
+    realLogger = pino(loggerOptions, { write: (chunk: string) => lines.push(chunk) });
+  });
+
   it('予期しない例外は INTERNAL の決まりの文にし、再試行してよいとする', () => {
-    const logger = makeLogger();
     const error = fromUnknown(new Error('boom'), {
       requestId: 'req-1',
       tool: 'get_project',
-      logger,
+      logger: makeLogger(),
     });
     expect(error).toEqual({
       code: 'INTERNAL',
@@ -284,36 +339,72 @@ describe('fromUnknown（予期しない例外）', () => {
     });
   });
 
-  it('原因は要求の ID・操作の名前・エラーの種類とともにログだけに残す', () => {
+  it('原因は既存の errorHandler と同じく err として、要求の ID・操作の名前・利用者の ID・エラーの種類とともにログに残す', () => {
     const logger = makeLogger();
-    fromUnknown(new TypeError('boom'), { requestId: 'req-7', tool: 'list_projects', logger });
-    expect(logger.error).toHaveBeenCalledTimes(1);
-    const [fields, message] = logger.error.mock.calls[0]! as [Record<string, unknown>, string];
-    expect(fields).toEqual({
+    const exception = new TypeError('boom');
+    fromUnknown(exception, {
       requestId: 'req-7',
       tool: 'list_projects',
+      userId: 'user-1',
+      logger,
+    });
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    const [fields, message] = logger.error.mock.calls[0]! as [Record<string, unknown>, string];
+    expect(fields).toMatchObject({
+      requestId: 'req-7',
+      tool: 'list_projects',
+      userId: 'user-1',
       code: 'INTERNAL',
       errorType: 'TypeError',
     });
+    expect(fields.err).toBeInstanceOf(TypeError);
+    expect((fields.err as Error).message).toBe('boom');
     expect(typeof message).toBe('string');
   });
 
-  it('Prisma のエラーはエラーの種類とコードだけをログに残す', () => {
-    const logger = makeLogger();
-    const prismaError = new Prisma.PrismaClientKnownRequestError(`failed: ${SQL_TEXT}`, {
+  it('本物のロガーに通すと、エラーの種類・文・スタックが残る', () => {
+    fromUnknown(new Error('connect ECONNREFUSED while loading the project'), {
+      requestId: 'req-9',
+      tool: 'get_project',
+      userId: 'user-9',
+      logger: realLogger,
+    });
+    expect(lines).toHaveLength(1);
+    const entry = entries()[0]!;
+    expect(entry).toMatchObject({
+      level: 50,
+      requestId: 'req-9',
+      tool: 'get_project',
+      userId: 'user-9',
+      code: 'INTERNAL',
+      errorType: 'Error',
+    });
+    const err = entry.err as { type: string; message: string; stack: string };
+    expect(err.type).toBe('Error');
+    expect(err.message).toBe('connect ECONNREFUSED while loading the project');
+    expect(err.stack).toContain('connect ECONNREFUSED while loading the project');
+    expect(err.stack).toContain('tool-errors.test');
+  });
+
+  it('Prisma のエラーはエラーの種類とコードをログに残す', () => {
+    const prismaError = new Prisma.PrismaClientKnownRequestError('failed: unique constraint', {
       code: 'P2010',
       clientVersion: '7.0.0',
-      meta: { query: SQL_TEXT },
     });
-    fromUnknown(prismaError, { requestId: 'req-8', tool: 'search_unit_prices', logger });
-    const [fields] = logger.error.mock.calls[0]! as [Record<string, unknown>];
-    expect(fields).toEqual({
+    fromUnknown(prismaError, {
       requestId: 'req-8',
       tool: 'search_unit_prices',
-      code: 'INTERNAL',
+      logger: realLogger,
+    });
+    const entry = entries()[0]!;
+    expect(entry).toMatchObject({
       errorType: 'PrismaClientKnownRequestError',
       errorCode: 'P2010',
     });
+    const err = entry.err as { type: string; code: string; message: string };
+    expect(err.type).toBe('PrismaClientKnownRequestError');
+    expect(err.code).toBe('P2010');
+    expect(err.message).toContain('unique constraint');
   });
 
   it('要求の ID が無いときは null をログに残す', () => {
@@ -323,7 +414,35 @@ describe('fromUnknown（予期しない例外）', () => {
     expect(fields.requestId).toBeNull();
   });
 
-  it('業務のサービスの検査のエラーは VALIDATION_FAILED にし、ログに失敗として残さない', () => {
+  it('予期しない例外は Sentry にも 1 回だけ送り、要求の ID・操作の名前・利用者の ID を添える', () => {
+    const exception = new Error('connect ECONNREFUSED');
+    fromUnknown(exception, {
+      requestId: 'req-5',
+      tool: 'get_site_survey',
+      userId: 'user-5',
+      logger: makeLogger(),
+    });
+    expect(captureExceptionMock).toHaveBeenCalledTimes(1);
+    const [sent, extra] = captureExceptionMock.mock.calls[0]!;
+    expect(sent).toBeInstanceOf(Error);
+    expect(sent.message).toBe('connect ECONNREFUSED');
+    expect(extra).toMatchObject({
+      requestId: 'req-5',
+      tool: 'get_site_survey',
+      userId: 'user-5',
+      errorType: 'Error',
+    });
+  });
+
+  it('Error でない値を投げられても、Error にして Sentry に送る', () => {
+    fromUnknown('plain failure', { requestId: 'req-6', tool: 'get_project', logger: realLogger });
+    expect(captureExceptionMock).toHaveBeenCalledTimes(1);
+    expect(captureExceptionMock.mock.calls[0]![0]).toBeInstanceOf(Error);
+    expect(captureExceptionMock.mock.calls[0]![0].message).toContain('plain failure');
+    expect(entries()[0]!.errorType).toBe('NonError:string');
+  });
+
+  it('業務のサービスの検査のエラーは VALIDATION_FAILED にし、ログに失敗として残さず Sentry にも送らない', () => {
     const logger = makeLogger();
     const error = fromUnknown(new ValidationError('業者名を入力してください'), {
       requestId: 'req-2',
@@ -332,26 +451,87 @@ describe('fromUnknown（予期しない例外）', () => {
     });
     expect(error.code).toBe('VALIDATION_FAILED');
     expect(logger.error).not.toHaveBeenCalled();
+    expect(captureExceptionMock).not.toHaveBeenCalled();
   });
 
-  it('トークン・URL・格納先・SQL の文を含む例外を渡しても、結果の文とログにそれが現れない', () => {
+  it('トークン・URL・格納先・SQL の文を含む例外を渡しても、結果の文にそれが現れない', () => {
     for (const exception of leakyExceptions()) {
-      const logger = makeLogger();
-      const error = fromUnknown(exception, { requestId: 'req-3', tool: 'get_photo', logger });
+      const error = fromUnknown(exception, {
+        requestId: 'req-3',
+        tool: 'get_photo',
+        logger: realLogger,
+      });
       expect(error.code).toBe('INTERNAL');
       expectNoLeak(resultText(formatToolError(error)));
-      expectNoLeak(JSON.stringify(logger.error.mock.calls));
     }
   });
 
+  it('トークン・署名付き URL・アップロード先の URL の値は、本物のロガーの出力と Sentry に送るエラーに残らない（3.6）', () => {
+    const exceptions = leakyExceptions();
+    expect(exceptions).toHaveLength(12);
+    for (const exception of exceptions) {
+      lines = [];
+      realLogger = pino(loggerOptions, { write: (chunk: string) => lines.push(chunk) });
+      captureExceptionMock.mockClear();
+      fromUnknown(exception, { requestId: 'req-3', tool: 'get_photo', logger: realLogger });
+
+      expect(lines).toHaveLength(1);
+      const logged = output();
+      const entry = entries()[0]!;
+      expect(entry.err).toBeDefined();
+      expect(captureExceptionMock).toHaveBeenCalledTimes(1);
+      const [sent, extra] = captureExceptionMock.mock.calls[0]!;
+      const sentText = JSON.stringify({
+        name: sent.name,
+        message: sent.message,
+        stack: sent.stack,
+        cause: sent.cause instanceof Error ? [sent.cause.message, sent.cause.stack] : sent.cause,
+        own: { ...sent },
+        extra,
+      });
+      for (const fragment of REQ_3_6_FRAGMENTS) {
+        expect(logged, `log of ${String(exception)}`).not.toContain(fragment);
+        expect(sentText, `sentry of ${String(exception)}`).not.toContain(fragment);
+      }
+    }
+  });
+
+  it('伏せた後も、機密でない部分（種類・文の残り・原因の文・スタック）は残す', () => {
+    fromUnknown(leakyExceptions()[1], {
+      requestId: 'req-3',
+      tool: 'get_photo',
+      logger: realLogger,
+    });
+    const err = entries()[0]!.err as { type: string; message: string; stack: string };
+    expect(err.type).toBe('Error');
+    expect(err.message).toContain('fetch failed:');
+    expect(err.stack).toContain('tool-errors.test');
+
+    lines = [];
+    fromUnknown(leakyExceptions()[5], {
+      requestId: 'req-3',
+      tool: 'get_photo',
+      logger: realLogger,
+    });
+    // pino の err のシリアライザーは原因の文を後ろにつなぐ
+    const withCause = entries()[0]!.err as { message: string };
+    expect(withCause.message).toBe('upload failed: PUT [REDACTED]');
+  });
+
   it('名前に機密を持つ例外は、エラーの種類を伏せてログに残す', () => {
-    const logger = makeLogger();
     const exception = new Error('boom');
     exception.name = `Leak ${SIGNED_URL}`;
-    fromUnknown(exception, { requestId: 'req-4', tool: 'get_photo', logger });
-    const [fields] = logger.error.mock.calls[0]! as [Record<string, unknown>];
-    expect(fields.errorType).toBe('Unknown');
-    expectNoLeak(JSON.stringify(logger.error.mock.calls));
+    fromUnknown(exception, { requestId: 'req-4', tool: 'get_photo', logger: realLogger });
+    expect(entries()[0]!.errorType).toBe('Unknown');
+    for (const fragment of REQ_3_6_FRAGMENTS) {
+      expect(output()).not.toContain(fragment);
+    }
+  });
+
+  it('伏せる処理は元の例外を書き換えない', () => {
+    const exception = new Error(`fetch failed: ${SIGNED_URL}`);
+    fromUnknown(exception, { requestId: 'req-4', tool: 'get_photo', logger: realLogger });
+    expect(exception.message).toBe(`fetch failed: ${SIGNED_URL}`);
   });
 
   it('ToolErrors.fromUnknown は fromUnknown と同じ', () => {

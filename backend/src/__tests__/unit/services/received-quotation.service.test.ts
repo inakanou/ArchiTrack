@@ -21,7 +21,7 @@
  * @module tests/unit/services/received-quotation.service
  */
 
-import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import type { ProjectScopeService } from '../../../services/project-scope.service.js';
 import {
   ReceivedQuotationService,
@@ -43,6 +43,7 @@ import {
 import { EstimateRequestNotFoundError } from '../../../errors/estimateRequestError.js';
 import { ProjectNotFoundError } from '../../../errors/projectError.js';
 import { ValidationError } from '../../../errors/apiError.js';
+import logger from '../../../utils/logger.js';
 
 // PrismaClientモック
 const createMockPrisma = () => {
@@ -4466,7 +4467,11 @@ describe('ReceivedQuotationService', () => {
         ).rejects.toThrow('監査ログの記録の失敗');
 
         expect(mockAuditLogService.createLog).toHaveBeenCalledTimes(1);
-        expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+        expect(mockStorageProvider.delete).not.toHaveBeenCalledWith(current.filePath);
+        // 確定しなかった差し替えで送ったファイルだけを取り除く（Requirement 14.8、タスク127.1）
+        expect(vi.mocked(mockStorageProvider.delete).mock.calls).toEqual(
+          vi.mocked(mockStorageProvider.upload).mock.calls.map((call) => [call[0]])
+        );
       });
 
       it('受領見積書が無い更新と楽観的排他制御の競合は記録しない', async () => {
@@ -6359,6 +6364,312 @@ describe('ReceivedQuotationService', () => {
 
       const none = await service.findLatestByProjectId('project-empty');
       expect(none).toEqual({ totalCount: 0, latestReceivedQuotations: [] });
+    });
+  });
+
+  /**
+   * 確定しなかった作成と差し替えで、その処理で送ったファイルを残さない（Requirement 14.8、タスク127.1）。
+   * ファイルの送信はトランザクションの中で行うため、送信の後に確定しなければ、どの受領見積書にも結びつかない
+   * ファイルがストレージに残っていた。送った格納先を覚えておき、確定しなかったときに取り除く。差し替え前の
+   * ファイルは確定の後にだけ取り除く（タスク126.1）ので、確定しなければ残る
+   */
+  describe('確定しなかった作成と差し替えのファイルの取り除き（Requirement 14.8、タスク127.1）', () => {
+    const COMMIT_FAILURE = '確定の失敗（取り除きの検証）';
+    const expectedUpdatedAt = new Date('2026-11-27T01:00:00.000Z');
+    const OLD_PATH = 'quotations/er-001/rq-self/旧見積書.pdf';
+    const pdf = (content: string, originalName = '新見積書.pdf') => ({
+      buffer: Buffer.from(content),
+      originalName,
+      mimeType: 'application/pdf',
+      size: Buffer.byteLength(content),
+    });
+
+    /** 保存済みの受領見積書の行（差し替え前のファイルを持つ） */
+    const storedRow = (overrides: Record<string, unknown> = {}) => ({
+      id: 'rq-self',
+      estimateRequestId: 'er-001',
+      projectId: 'project-001',
+      vendorName: '協力業者A',
+      tradingPartnerId: 'tp-001',
+      name: '受領見積書',
+      submittedAt: new Date('2026-11-27T00:00:00.000Z'),
+      filePath: OLD_PATH,
+      fileName: '旧見積書.pdf',
+      fileMimeType: 'application/pdf',
+      fileSize: 10,
+      fileSha256: 'e'.repeat(64),
+      netAmount: null,
+      quoteNumber: null,
+      overallConditions: null,
+      siteLocation: null,
+      constructionKind: null,
+      useType: null,
+      constructionPrice: null,
+      workConditions: null,
+      distanceKm: null,
+      adoption: 'UNKNOWN',
+      confirmedAmount: null,
+      readingStatus: 'UNCONFIRMED',
+      readingConfirmedById: null,
+      readingConfirmedAt: null,
+      readingConfirmationRoute: null,
+      quoteDiscriminator: '',
+      createdAt: new Date('2026-11-27T00:00:00.000Z'),
+      updatedAt: expectedUpdatedAt,
+      deletedAt: null,
+      ...overrides,
+    });
+
+    /**
+     * トランザクションの模擬。`failOnCommit` はコールバックが終わった後に失敗させ（確定の失敗による巻き戻し）、
+     * その誤りを返す
+     */
+    const setupTx = (
+      options: {
+        failOnCommit?: boolean;
+        siblings?: unknown[];
+        current?: Record<string, unknown>;
+      } = {}
+    ) => {
+      const current = options.current ?? storedRow();
+      const commitError = new Error(COMMIT_FAILURE);
+      const txClient = {
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        estimateRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'er-001',
+            deletedAt: null,
+            projectId: 'project-001',
+            tradingPartnerId: 'tp-001',
+            tradingPartner: { name: '協力業者A' },
+          }),
+        },
+        receivedQuotation: {
+          create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+            ...storedRow({ id: 'rq-new' }),
+            ...data,
+            lineItems: [],
+          })),
+          findUnique: vi.fn().mockResolvedValue(current),
+          findMany: vi.fn().mockResolvedValue(options.siblings ?? []),
+          update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+            ...current,
+            ...data,
+            lineItems: [],
+          })),
+        },
+        receivedQuotationLineItem: {
+          findMany: vi.fn().mockResolvedValue([]),
+          createMany: vi.fn().mockResolvedValue({ count: 1 }),
+          deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+      };
+      vi.mocked(mockPrisma.$transaction).mockImplementation(async (fn) => {
+        const result = await fn(txClient as unknown as PrismaClient);
+        if (options.failOnCommit) throw commitError;
+        return result;
+      });
+      return { txClient, commitError };
+    };
+
+    const createWithFile = (file = pdf('作成の原本')) =>
+      service.create(
+        { kind: 'estimateRequest', estimateRequestId: 'er-001' },
+        {
+          origin: SCREEN_ORIGIN,
+          name: '新しい受領見積書',
+          submittedAt: new Date('2026-11-27T00:00:00.000Z'),
+          file,
+        },
+        ACTOR_ID
+      );
+
+    const uploadedPaths = () => vi.mocked(mockStorageProvider.upload).mock.calls.map((c) => c[0]);
+    const deletedPaths = () => vi.mocked(mockStorageProvider.delete).mock.calls.map((c) => c[0]);
+
+    let loggedError: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      loggedError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      loggedError.mockRestore();
+    });
+
+    describe('作成', () => {
+      it('確定に失敗したら、送ったファイルを取り除いて元の誤りを返す', async () => {
+        const { commitError } = setupTx({ failOnCommit: true });
+
+        const error = await createWithFile().catch((e: unknown) => e);
+
+        expect(error).toBe(commitError);
+        expect(uploadedPaths()).toHaveLength(1);
+        const uploaded = uploadedPaths()[0]!;
+        expect(uploaded).toContain('rq-new');
+        expect(deletedPaths()).toEqual([uploaded]);
+      });
+
+      it('送信の後の格納先の書き込みが失敗して巻き戻ったら、送ったファイルを取り除いて元の誤りを返す', async () => {
+        const { txClient } = setupTx();
+        const writeError = new Error('格納先の書き込みの失敗');
+        txClient.receivedQuotation.update.mockRejectedValueOnce(writeError);
+
+        const error = await createWithFile().catch((e: unknown) => e);
+
+        expect(error).toBe(writeError);
+        expect(deletedPaths()).toEqual(uploadedPaths());
+        expect(deletedPaths()).toHaveLength(1);
+      });
+
+      it('同じ案件の二重登録で拒んだら、ファイルを送らず、取り除くものも無い', async () => {
+        setupTx({
+          siblings: [
+            {
+              id: 'rq-existing',
+              name: '先に登録した見積',
+              vendorName: '既存の業者',
+              submittedAt: new Date('2026-11-20T00:00:00.000Z'),
+              quoteDiscriminator: '',
+            },
+          ],
+        });
+
+        await expect(createWithFile()).rejects.toBeInstanceOf(DuplicateOriginalError);
+
+        expect(mockStorageProvider.upload).not.toHaveBeenCalled();
+        expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+      });
+
+      it('取り除きに失敗しても、記録して元の誤りを返す（取り除きの失敗で元の誤りを隠さない）', async () => {
+        const { commitError } = setupTx({ failOnCommit: true });
+        vi.mocked(mockStorageProvider.delete).mockRejectedValue(new Error('取り除きの失敗'));
+
+        const error = await createWithFile().catch((e: unknown) => e);
+
+        expect(error).toBe(commitError);
+        const uploaded = uploadedPaths()[0]!;
+        expect(deletedPaths()).toEqual([uploaded]);
+        expect(loggedError).toHaveBeenCalledWith(
+          expect.objectContaining({ filePath: uploaded }),
+          expect.any(String)
+        );
+      });
+
+      it('確定したら、送ったファイルを取り除かない', async () => {
+        setupTx();
+
+        const { quotation } = await createWithFile();
+
+        expect(uploadedPaths()).toHaveLength(1);
+        expect(quotation.fileName).toBe('新見積書.pdf');
+        expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('ファイルの差し替えを伴う更新', () => {
+      const replaceWith = (file = pdf('差し替えの原本')) =>
+        service.update('rq-self', { file }, expectedUpdatedAt, ACTOR_ID);
+
+      it('確定に失敗したら、送ったファイルだけを取り除いて差し替え前のファイルを残し、元の誤りを返す', async () => {
+        const { commitError } = setupTx({ failOnCommit: true });
+
+        const error = await replaceWith().catch((e: unknown) => e);
+
+        expect(error).toBe(commitError);
+        expect(uploadedPaths()).toHaveLength(1);
+        const uploaded = uploadedPaths()[0]!;
+        expect(uploaded).not.toBe(OLD_PATH);
+        expect(deletedPaths()).toEqual([uploaded]);
+      });
+
+      it('同じファイル名の差し替えで確定に失敗しても、送った別の格納先だけを取り除き、差し替え前のファイルを残す', async () => {
+        setupTx({ failOnCommit: true });
+
+        await expect(replaceWith(pdf('同じ名前の差し替え', '旧見積書.pdf'))).rejects.toThrow(
+          COMMIT_FAILURE
+        );
+
+        const uploaded = uploadedPaths()[0]!;
+        expect(uploaded).not.toBe(OLD_PATH);
+        expect(deletedPaths()).toEqual([uploaded]);
+      });
+
+      it('送信の後の監査ログの記録が失敗して巻き戻ったら、送ったファイルを取り除いて元の誤りを返す', async () => {
+        setupTx();
+        const logError = new Error('監査ログの記録の失敗');
+        mockAuditLogService.createLog.mockRejectedValueOnce(logError);
+
+        const error = await replaceWith().catch((e: unknown) => e);
+
+        expect(error).toBe(logError);
+        expect(uploadedPaths()).toHaveLength(1);
+        expect(deletedPaths()).toEqual(uploadedPaths());
+        expect(deletedPaths()).not.toContain(OLD_PATH);
+      });
+
+      it('楽観的排他の競合で拒んだら、ファイルを送らず、何も取り除かない', async () => {
+        setupTx({
+          current: storedRow({ updatedAt: new Date('2026-11-27T02:00:00.000Z') }),
+        });
+
+        await expect(replaceWith()).rejects.toBeInstanceOf(ReceivedQuotationConflictError);
+
+        expect(mockStorageProvider.upload).not.toHaveBeenCalled();
+        expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+      });
+
+      it('同じ案件の二重登録で拒んだら、ファイルを送らず、何も取り除かない', async () => {
+        setupTx({
+          siblings: [
+            {
+              id: 'rq-existing',
+              name: '先に登録した見積',
+              vendorName: '既存の業者',
+              submittedAt: new Date('2026-11-20T00:00:00.000Z'),
+              quoteDiscriminator: '',
+            },
+          ],
+        });
+
+        await expect(replaceWith()).rejects.toBeInstanceOf(DuplicateOriginalError);
+
+        expect(mockStorageProvider.upload).not.toHaveBeenCalled();
+        expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+      });
+
+      it('取り除きに失敗しても、記録して元の誤りを返し、差し替え前のファイルを取り除かない', async () => {
+        const { commitError } = setupTx({ failOnCommit: true });
+        vi.mocked(mockStorageProvider.delete).mockRejectedValue(new Error('取り除きの失敗'));
+
+        const error = await replaceWith().catch((e: unknown) => e);
+
+        expect(error).toBe(commitError);
+        const uploaded = uploadedPaths()[0]!;
+        expect(deletedPaths()).toEqual([uploaded]);
+        expect(loggedError).toHaveBeenCalledWith(
+          expect.objectContaining({ filePath: uploaded }),
+          expect.any(String)
+        );
+      });
+
+      it('ファイルを外す更新で確定に失敗したら、何も取り除かない（送ったファイルが無く、差し替え前のファイルは残す）', async () => {
+        setupTx({ failOnCommit: true });
+
+        await expect(
+          service.update('rq-self', { removeFile: true }, expectedUpdatedAt, ACTOR_ID)
+        ).rejects.toThrow(COMMIT_FAILURE);
+
+        expect(mockStorageProvider.upload).not.toHaveBeenCalled();
+        expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+      });
+
+      it('確定したら、送ったファイルを取り除かず、差し替え前のファイルだけを確定の後に取り除く', async () => {
+        setupTx();
+
+        await replaceWith();
+
+        expect(uploadedPaths()).toHaveLength(1);
+        expect(deletedPaths()).toEqual([OLD_PATH]);
+      });
     });
   });
 });

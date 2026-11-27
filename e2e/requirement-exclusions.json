@@ -2,7 +2,7 @@
   "$schema": "./requirement-exclusions.schema.json",
   "description": "E2Eテスト対象外の受入基準とその代替検証方法を定義。除外は被覆率の分母から条文を外す宣言であるため、実装が無く実装するかどうかも未決の条文は登録しない——確かめる対象が存在しない条文を分母から外すと「E2E対象外」という偽の宣言になる。未被覆のまま列挙されることが未実装・未決の正直な表現である（タスク115.258 の決着とタスク115.314 の判断。判断の全文は .kiro/specs/site-survey/design.md にある）",
   "version": "1.0.0",
-  "lastUpdated": "2026-11-25",
+  "lastUpdated": "2026-11-28",
   "exclusions": [
     {
       "id": "REQ-23.3",
@@ -828,6 +828,20 @@
         "tool": "Vitest / Supertest",
         "description": "backend/src/__tests__/integration/received-quotation-status.api.integration.test.ts の「受領見積書の楽観的排他制御テスト（409エラー）」が、同時更新を逐次のリクエストで模擬し（先行の更新で updatedAt が進んだ後に古い updatedAt を添えた更新を送る。削除は過去の updatedAt を添えて送る）、いずれも 409（RECEIVED_QUOTATION_CONFLICT）で拒否されることを確認する。並行のリクエストは発行しない。単体では backend/src/__tests__/unit/services/received-quotation.service.test.ts の「楽観的排他制御エラー時はConflictErrorを発生させる」が確認する",
         "threshold": "optimistic_lock: handled"
+      }
+    },
+    {
+      "id": "estimate-request/REQ-14.8",
+      "requirement": "REQ-14: 受領見積書データ管理",
+      "title": "確定しなかった受領見積書の作成と差し替えで保存したファイルを残さない",
+      "criterionText": "If 受領見積書の作成、またはファイルの差し替えを伴う更新の処理がデータベースで確定しない, then the システム shall その処理でファイルストレージに保存したファイルを残さない（確定しない場合は受入基準7と同じ。差し替え前のファイルは残す）",
+      "reason": "ファイルの送信の後のトランザクションの確定の失敗（巻き戻し）は画面の操作から起こせず、確定した場合の振る舞い（応答と保存したファイル）は変えないため E2E を置かない。実際の DB とローカルのストレージでサービスを直接組み立てる統合テストで、確定しなかった作成と差し替えの後に送ったファイルがストレージに残らず、差し替え前のファイルと行が残ることを検証する（estimate-request の design.md の「既存の不具合の是正（2026-11-27、タスク127.1、Requirement 14.8）」、タスク127.1）",
+      "category": "data-integrity",
+      "alternativeVerification": {
+        "method": "integration-test",
+        "tool": "Vitest / Prisma / LocalStorageProvider",
+        "description": "backend/src/__tests__/integration/received-quotation-status.api.integration.test.ts の describe(\"確定しなかった作成と差し替えのファイル（実 DB・ローカルのストレージ、Requirement 14.8）\")（@requirement estimate-request/REQ-14.8）が、本物の $transaction でコールバックを流し終えてから失敗させる包みを ReceivedQuotationService に注入し、一時ディレクトリの LocalStorageProvider で、確定しなかった作成の後に送ったファイルが残らず受領見積書の行も無いこと、確定しなかった差し替え（別のファイル名と同じファイル名）の後に送ったファイルが残らず、差し替え前のファイルが同じ内容で残り行が変わらないこと、楽観的排他の競合で拒んだ差し替えがファイルを送らないことを確認する。送信が実際に起きたことは格納先を控える包みで確かめる。確定の失敗・送信の後の書き込みや監査ログの記録の失敗・二重登録・楽観的排他の競合・ファイルを外す更新・取り除きの失敗で元の誤りを返すことは backend/src/__tests__/unit/services/received-quotation.service.test.ts の describe(\"確定しなかった作成と差し替えのファイルの取り除き（Requirement 14.8、タスク127.1）\") が確かめる",
+        "threshold": "orphan_files_on_rollback: none, previous_file_on_rollback: kept"
       }
     },
     {
@@ -2023,9 +2037,9 @@
     }
   },
   "summary": {
-    "totalExclusions": 147,
+    "totalExclusions": 148,
     "byCategory": {
-      "data-integrity": 22,
+      "data-integrity": 23,
       "fault-tolerance": 6,
       "infrastructure": 51,
       "integration-test": 44,
