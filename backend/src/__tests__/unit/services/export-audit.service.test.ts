@@ -4,14 +4,21 @@
  * Requirements (user-authentication):
  * - REQ-40.9: 実行者・出力の種別・対象の案件とデータ・件数を監査ログに記録し、案件を指定した記録は閲覧範囲で判定する
  *
+ * Requirements (claude-connector):
+ * - REQ-3.1: 読み取りの操作の出力を connector の種別で記録する（案件の無い種別は案件の一覧と似た単価）
+ * - REQ-3.3: 期限付きの URL の発行を connector_original_image_urls で記録する
+ *
  * 監査ログの記録は AuditLogService の偽物で、閲覧範囲の判定は ProjectScopeService の偽物で与える。
  * 日時は監査ログの行の作成日時（createdAt）が持つ。
  */
 
 import { describe, it, expect, vi } from 'vitest';
 import {
+  CONNECTOR_EXPORT_KINDS,
+  EXPORT_KINDS,
   ExportAuditService,
   EXPORT_AUDIT_MAX_TARGET_IDS,
+  PROJECTLESS_EXPORT_KINDS,
   EXPORT_AUDIT_TARGET_ID_MAX_LENGTH,
   type ExportRecordInput,
 } from '../../../services/export-audit.service.js';
@@ -237,4 +244,132 @@ describe('ExportAuditService.record', () => {
       },
     });
   });
+});
+
+describe('connector の出力の種別（claude-connector タスク1.3）', () => {
+  const designedConnectorKinds = [
+    'connector_project_list',
+    'connector_project_detail',
+    'connector_site_survey_list',
+    'connector_site_survey_detail',
+    'connector_survey_images',
+    'connector_original_image_urls',
+    'connector_similar_prices',
+    'connector_received_quotation_list',
+    'connector_received_quotation_detail',
+  ] as const;
+  const projectlessConnectorKinds = ['connector_project_list', 'connector_similar_prices'] as const;
+  const projectConnectorKinds = designedConnectorKinds.filter(
+    (kind) => !(projectlessConnectorKinds as readonly string[]).includes(kind)
+  );
+
+  /**
+   * @requirement claude-connector/REQ-3.1
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('設計の 9 種を過不足なく connector の種別に持ち、出力の種別の一覧に含める', () => {
+    expect([...CONNECTOR_EXPORT_KINDS].sort()).toEqual([...designedConnectorKinds].sort());
+    for (const kind of designedConnectorKinds) {
+      expect(EXPORT_KINDS).toContain(kind);
+    }
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.1
+   */
+  it('案件の無い connector の種別は案件の一覧と似た単価の 2 つだけ', () => {
+    const projectlessConnector = PROJECTLESS_EXPORT_KINDS.filter((kind) =>
+      kind.startsWith('connector_')
+    );
+    expect([...projectlessConnector].sort()).toEqual([...projectlessConnectorKinds].sort());
+    expect(PROJECTLESS_EXPORT_KINDS).toContain('audit_log_json');
+    expect(PROJECTLESS_EXPORT_KINDS).toContain('unit_price_ledger_xlsx');
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.1
+   * @requirement claude-connector/REQ-3.3
+   */
+  it.each(projectConnectorKinds)(
+    '%s を案件の出力として外部アプリとともに記録できる',
+    async (kind) => {
+      const audit = fakeAudit();
+      const scope = fakeScope('allowed');
+      const service = new ExportAuditService({ auditLogService: audit, scopeService: scope });
+
+      const result = await service.record(
+        ACTOR,
+        {
+          kind,
+          projectId: PROJECT_ID,
+          targetIds: ['data-1'],
+          itemCount: 1,
+          externalClientId: 'claude-connector',
+        },
+        CTX
+      );
+
+      expect(result).toEqual({ ok: true, value: { recordId: 'log-DATA_EXPORTED' } });
+      expect(scope.evaluateProjectAccess).toHaveBeenCalledWith(ACTOR, PROJECT_ID);
+      expect(audit.createLog).toHaveBeenCalledWith({
+        action: 'DATA_EXPORTED',
+        actorId: ACTOR,
+        targetType: 'Project',
+        targetId: PROJECT_ID,
+        metadata: {
+          kind,
+          projectId: PROJECT_ID,
+          targetIds: ['data-1'],
+          targetIdCount: 1,
+          itemCount: 1,
+          externalClientId: 'claude-connector',
+          ipAddress: '203.0.113.5',
+          userAgent: 'vitest-agent',
+        },
+      });
+    }
+  );
+
+  /**
+   * @requirement claude-connector/REQ-3.1
+   */
+  it.each(projectlessConnectorKinds)(
+    '%s を案件なしの出力として範囲の判定をせずに記録できる',
+    async (kind) => {
+      const audit = fakeAudit();
+      const scope = fakeScope('allowed');
+      const service = new ExportAuditService({ auditLogService: audit, scopeService: scope });
+
+      const result = await service.record(
+        ACTOR,
+        {
+          kind,
+          projectId: null,
+          targetIds: ['data-1', 'data-2'],
+          itemCount: 2,
+          externalClientId: 'claude-connector',
+        },
+        CTX
+      );
+
+      expect(result).toEqual({ ok: true, value: { recordId: 'log-DATA_EXPORTED' } });
+      expect(scope.evaluateProjectAccess).not.toHaveBeenCalled();
+      expect(audit.createLog).toHaveBeenCalledWith({
+        action: 'DATA_EXPORTED',
+        actorId: ACTOR,
+        targetType: 'DataExport',
+        targetId: kind,
+        metadata: {
+          kind,
+          projectId: null,
+          targetIds: ['data-1', 'data-2'],
+          targetIdCount: 2,
+          itemCount: 2,
+          externalClientId: 'claude-connector',
+          ipAddress: '203.0.113.5',
+          userAgent: 'vitest-agent',
+        },
+      });
+    }
+  );
 });

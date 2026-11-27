@@ -15,6 +15,7 @@ import {
   TRADING_PARTNER_TARGET_TYPE,
   SECURITY_REMEDIATION_AUDIT_ACTIONS,
   EXTERNAL_APP_AUDIT_ACTIONS,
+  CONNECTOR_AUDIT_ACTIONS,
 } from '../../../types/audit-log.types.js';
 
 // PrismaClientのモック
@@ -798,6 +799,55 @@ describe('AuditLogService', () => {
 
       expect(log.action).toBe(action);
       expect(log.actorId).toBeNull();
+    });
+  });
+
+  describe('connector の監査の種別（claude-connector 要件3.3）', () => {
+    /**
+     * @requirement claude-connector/REQ-3.3
+     */
+    it('アップロード先の発行の種別を一覧に持つ', () => {
+      expect([...CONNECTOR_AUDIT_ACTIONS]).toEqual(['CONNECTOR_UPLOAD_ISSUED']);
+    });
+
+    /**
+     * @requirement claude-connector/REQ-3.3
+     */
+    it('アップロード先の発行を利用者・外部アプリ・案件・用途・期限・slotId とともに記録できる', async () => {
+      (mockPrisma.auditLog.create as ReturnType<typeof vi.fn>).mockImplementation(
+        async ({ data }: { data: CreateAuditLogInput }) => ({
+          id: 'log-1',
+          actorEmail: null,
+          actorDisplayName: null,
+          before: null,
+          after: null,
+          metadata: null,
+          createdAt: new Date('2026-11-28T00:00:00Z'),
+          ...data,
+        })
+      );
+      const metadata = {
+        externalClientId: 'claude-connector',
+        projectId: 'project-1',
+        purpose: 'received_quotation_original',
+        expiresAt: '2026-11-28T00:15:00.000Z',
+        slotId: 'slot-1',
+      };
+
+      const log = await service.createLog({
+        action: 'CONNECTOR_UPLOAD_ISSUED',
+        actorId: 'user-1',
+        targetType: 'Project',
+        targetId: 'project-1',
+        metadata,
+      });
+
+      expect(log.action).toBe('CONNECTOR_UPLOAD_ISSUED');
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ action: 'CONNECTOR_UPLOAD_ISSUED', metadata }),
+        })
+      );
     });
   });
 

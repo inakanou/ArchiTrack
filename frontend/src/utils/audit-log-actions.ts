@@ -180,6 +180,54 @@ export const EXTERNAL_APP_AUDIT_ACTION_LABELS: Record<ExternalAppAuditAction, st
   REFRESH_GRACE_APPLIED: '外部アプリのトークン更新の猶予の適用',
 };
 
+/**
+ * Claude 向けの connector の種別（claude-connector 要件3.3。backend の CONNECTOR_AUDIT_ACTIONS と
+ * 一致させる）。並びは監査ログ画面の絞り込みの一覧の表示順
+ */
+export const CONNECTOR_AUDIT_ACTIONS = [
+  'CONNECTOR_UPLOAD_ISSUED',
+] as const satisfies readonly AuditLogAction[];
+
+export type ConnectorAuditAction = (typeof CONNECTOR_AUDIT_ACTIONS)[number];
+
+/** Claude 向けの connector の種別の表示名 */
+export const CONNECTOR_AUDIT_ACTION_LABELS: Record<ConnectorAuditAction, string> = {
+  CONNECTOR_UPLOAD_ISSUED: '外部アプリのアップロード先の発行',
+};
+
+/**
+ * connector の出力の種別（backend の CONNECTOR_EXPORT_KINDS と一致させる。claude-connector 要件3.1）
+ *
+ * サーバーの内部だけが記録する種別で、記録の API（api/export-audit.ts の ExportKind）には含めない
+ */
+export const CONNECTOR_EXPORT_KIND_LABELS = {
+  connector_project_list: '外部アプリでの案件の一覧',
+  connector_project_detail: '外部アプリでの案件の詳細',
+  connector_site_survey_list: '外部アプリでの現場調査の一覧',
+  connector_site_survey_detail: '外部アプリでの現場調査の詳細',
+  connector_survey_images: '外部アプリでの調査写真',
+  connector_original_image_urls: '外部アプリでの調査写真の原寸のURL',
+  connector_similar_prices: '外部アプリでの似た単価の検索',
+  connector_received_quotation_list: '外部アプリでの受領見積書の一覧',
+  connector_received_quotation_detail: '外部アプリでの受領見積書の詳細',
+} as const satisfies Record<`connector_${string}`, string>;
+
+export type ConnectorExportKind = keyof typeof CONNECTOR_EXPORT_KIND_LABELS;
+
+/** connector の出力の種別の表示名。connector の種別でなければ null */
+function connectorExportKindLabel(value: unknown): string | null {
+  if (
+    typeof value !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(CONNECTOR_EXPORT_KIND_LABELS, value)
+  ) {
+    return null;
+  }
+  return CONNECTOR_EXPORT_KIND_LABELS[value as ConnectorExportKind];
+}
+
+/** 案件に属さない出力の記録の対象の種別（backend の ExportAuditService。対象の ID は出力の種別） */
+const PROJECTLESS_EXPORT_TARGET_TYPE = 'DataExport';
+
 /** 招待の記録の対象の種別（backend の InvitationService.recordAudit と register の記録の targetType） */
 const INVITATION_TARGET_TYPE = 'Invitation';
 
@@ -210,6 +258,13 @@ export function getAuditLogTargetLabel(
     const email = log.metadata?.email;
     if (typeof email === 'string' && email !== '') {
       return email;
+    }
+  }
+  // 案件の無い connector の出力（案件の一覧・似た単価）は対象の ID が種別のコードなので表示名にする
+  if (log.targetType === PROJECTLESS_EXPORT_TARGET_TYPE) {
+    const kindLabel = connectorExportKindLabel(log.targetId);
+    if (kindLabel !== null) {
+      return kindLabel;
     }
   }
   return log.targetName || log.targetId || '-';
@@ -249,7 +304,8 @@ function detailValue(value: unknown): string | null {
 /**
  * 監査ログの詳細の欄に出す付帯情報（要件40.13）
  *
- * 付帯情報をそのまま出さず、表示してよい項目（ユーザーエージェント・結果・理由・外部アプリ・範囲）だけを返す
+ * 付帯情報をそのまま出さず、表示してよい項目（ユーザーエージェント・結果・理由・外部アプリ・範囲）だけを返す。
+ * connector の出力の記録は、先頭に出力の種別の表示名を加える（claude-connector 要件3.1）
  */
 export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLogDetailItem[] {
   const metadata = log.metadata;
@@ -257,6 +313,11 @@ export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLo
     return [];
   }
   const items: AuditLogDetailItem[] = [];
+  // connector の出力の記録は出力の種別を表示名で出す（claude-connector 要件3.1）
+  const connectorKindLabel = connectorExportKindLabel(metadata.kind);
+  if (connectorKindLabel !== null) {
+    items.push({ label: '出力の種別', value: connectorKindLabel });
+  }
   for (const { key, label } of AUDIT_LOG_DETAIL_FIELDS) {
     const value = detailValue(metadata[key]);
     if (value !== null) {

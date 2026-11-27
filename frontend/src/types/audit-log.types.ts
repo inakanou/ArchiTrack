@@ -64,7 +64,9 @@ export type AuditLogAction =
   | 'CONNECTION_REPLACED'
   | 'CONNECTION_ENDED'
   | 'TOKEN_REUSE_DETECTED'
-  | 'REFRESH_GRACE_APPLIED';
+  | 'REFRESH_GRACE_APPLIED'
+  // Claude 向けの connector のアップロード先の発行（claude-connector 要件3.3。表示名は utils/audit-log-actions.ts）
+  | 'CONNECTOR_UPLOAD_ISSUED';
 
 /**
  * 監査ログ情報

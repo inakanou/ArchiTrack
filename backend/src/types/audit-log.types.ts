@@ -231,7 +231,23 @@ export type AuditLogAction =
   | 'CONNECTION_REPLACED'
   | 'CONNECTION_ENDED'
   | 'TOKEN_REUSE_DETECTED'
-  | 'REFRESH_GRACE_APPLIED';
+  | 'REFRESH_GRACE_APPLIED'
+  // Claude 向けの connector（claude-connector 要件3.3。種別の一覧は CONNECTOR_AUDIT_ACTIONS）
+  | 'CONNECTOR_UPLOAD_ISSUED';
+
+/**
+ * Claude 向けの connector の監査ログアクション一覧（claude-connector 要件3.3）
+ * 1 回限りのアップロード先の発行を、利用者・外部アプリ・案件・用途・期限・slotId とともに記録する
+ * （トークンと URL は残さない）
+ */
+export const CONNECTOR_AUDIT_ACTIONS = [
+  'CONNECTOR_UPLOAD_ISSUED',
+] as const satisfies readonly AuditLogAction[];
+
+/**
+ * Claude 向けの connector の監査ログアクション型（サブセット）
+ */
+export type ConnectorAuditAction = (typeof CONNECTOR_AUDIT_ACTIONS)[number];
 
 /**
  * 外部アプリの接続の監査ログアクション一覧（要件51.7）

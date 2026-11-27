@@ -18,7 +18,7 @@
 
 import { apiClient } from './client';
 
-/** 出力の種別（backend の export-audit.service.ts の EXPORT_KINDS と同じ並び） */
+/** 出力の種別（backend の export-audit.service.ts の REQUESTABLE_EXPORT_KINDS と同じ並び。connector の種別は API で受けない） */
 export type ExportKind =
   | 'site_survey_report_pdf'
   | 'site_survey_images_zip'

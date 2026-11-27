@@ -10,6 +10,8 @@ import type { AuditLog, AuditLogAction } from '../types/audit-log.types';
 import {
   CLAUDE_VISION_AUDIT_ACTIONS,
   CLAUDE_VISION_AUDIT_ACTION_LABELS,
+  CONNECTOR_AUDIT_ACTIONS,
+  CONNECTOR_AUDIT_ACTION_LABELS,
   EXTERNAL_APP_AUDIT_ACTIONS,
   EXTERNAL_APP_AUDIT_ACTION_LABELS,
   INVITATION_AUDIT_ACTIONS,
@@ -163,6 +165,7 @@ export function AuditLogs() {
       ...CLAUDE_VISION_AUDIT_ACTION_LABELS,
       ...PROJECT_PURGE_AUDIT_ACTION_LABELS,
       ...EXTERNAL_APP_AUDIT_ACTION_LABELS,
+      ...CONNECTOR_AUDIT_ACTION_LABELS,
     };
     return labels[action] || action;
   };
@@ -292,6 +295,11 @@ export function AuditLogs() {
             {EXTERNAL_APP_AUDIT_ACTIONS.map((action) => (
               <option key={action} value={action}>
                 {EXTERNAL_APP_AUDIT_ACTION_LABELS[action]}
+              </option>
+            ))}
+            {CONNECTOR_AUDIT_ACTIONS.map((action) => (
+              <option key={action} value={action}>
+                {CONNECTOR_AUDIT_ACTION_LABELS[action]}
               </option>
             ))}
           </select>
