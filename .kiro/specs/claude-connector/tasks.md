@@ -111,7 +111,7 @@
   - _Boundary: PhotoRenderer_
   - _Requirements: 6.3, 6.5, 6.6, 6.7_
 
-- [ ] 2.6 すべての操作が通る共通の手順と、型を保つ操作の定義の関数を作る
+- [x] 2.6 すべての操作が通る共通の手順と、型を保つ操作の定義の関数を作る
   - 操作を実行し、大きさを確かめ、実際に返すデータの件数と ID で出力を記録し（外部アプリつき）、結果を組み立てる
   - 記録が範囲外で失敗したら「存在しない」に、記録自体が失敗したら内部の失敗に替えて、データを返さない
   - 操作の定義の関数を作る：型引数を消さずに登録済みの操作の形に収め、入力の検査の後に共通の手順を呼ぶ（any を使わない）
@@ -393,3 +393,4 @@
 - 2.3：`ToolErrors.fromUnknown` のログは design §ToolErrors のとおり `{requestId, tool, code, errorType, errorCode?}` だけで、例外の文とスタックは残さず Sentry にも送らない（既存の errorHandler より厳しい。直すかは利用者の判断待ち）。design §Monitoring の利用者の ID は runTool（2.6）が足す。service が投げる 404・409 の ApiError は INTERNAL（再試行可）になるので、2.6 か各操作で扱いを決める。DuplicateOriginalError は登録の操作の側で替える
 - 2.4：`summarizeAnnotations(data: unknown)` は design の `readonly AnnotationItem[]` ではなく `{items, truncated, originalCount}` を返す（切ったことと元の件数を示すため）。4.2・4.3 はこの形を使う。壊れたデータは例外を投げず空の一覧か `other` にする
 - 2.5：`SurveyImageRecord {id, originalPath, annotatedThumbnailPath, comment, annotations}` を photo-renderer.ts で定めた（comment は呼ぶ側が 2,000 字で切り、annotations は `summarizeAnnotations` の結果）。4.3 は `toPhotoTextEntry`・`measurePhoto` と同じ文字の欄の形で結果を作る。注釈付きの縮小画像が取り出せないときは原画像に替えず `unavailable`
+- 2.6：`runTool` と `defineTool` は backend/src/connector/run-tool.ts にある（design の 132 行の connector.types.ts ではない。循環の import を避けるため）。読み取りの操作が `export: null` を返すと INTERNAL でデータを返さない。失敗のログには userId を足す。service の 404・409 は INTERNAL のままなので、各操作（4.x〜6.x）が必要なら自分で替える
