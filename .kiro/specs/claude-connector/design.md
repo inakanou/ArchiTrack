@@ -402,7 +402,7 @@ export const TOOL_DEFINITIONS: readonly RegisteredTool[]; // 11 件
   4. 記録が `PROJECT_OUT_OF_SCOPE` なら `NOT_FOUND` に、`RECORD_FAILED` なら `INTERNAL` に替え、データを返さない
   5. MCP の結果（`content` の text の塊に JSON、画像は image の塊）に組み立てる。`structuredContent` と `outputSchema` は使わない（同じ JSON を 2 か所に入れて文字の量を倍にしない）
 - 失敗は `isError: true` の結果にし、`ToolErrors.format` の文だけを返す
-- `execute` が投げた例外は `ToolErrors.fromUnknown` で `INTERNAL` にする。原因は requestId とともに logger に残し、結果に出さない（4.5, 3.6）
+- `execute` が投げた例外は `ToolErrors.fromUnknown` で `INTERNAL` にする。原因は requestId とともに logger と Sentry に残し、結果に出さない（4.5, 3.6）
 - 読み取りの操作は、0 件の結果でも必ず `export` を返す（`null` は書き込みの操作だけ）。この不変条件は単体の試験で全ての読み取りの操作に当てる（3.1）
 - 出力の記録は呼び出し 1 回につき 1 件で、`itemCount` に件数を入れる。まとめて返す操作は、要求の数と記録の件数をともに減らす（3.5 の急増の検知の数え方と、Railway の要求の上限への配慮）
 
@@ -517,7 +517,7 @@ export interface ResultBudget {
   - `FORBIDDEN` は「この操作の権限がありません。管理者に権限を確かめてください」
   - `INTERNAL` は「サーバーの側で失敗しました。何も保存していません。1 分ほど待ってから一度だけやり直してください」
 - 再試行の案内：`retryable: false` のエラー（入力の誤り・権限・範囲外・二重登録・大きさ）には「同じ入力でやり直しても結果は変わりません」と書き、Claude の無駄な再試行を減らす。回数の超過は HTTP の 429 と `Retry-After` で返る（`protect`）
-- トークン・URL・格納先・SQL の文を結果とログの文に入れない。logger の項目には requestId・操作の名前・エラーの種類だけを置く
+- トークン・URL・格納先・SQL の文を結果に入れない。予期しない例外は、既存の errorHandler と同じく `{ err }` を既存の伏せる処理（`serializeLogError`・logger の hooks）に通して logger に残し、Sentry にも `captureException` で送る。ログの項目には requestId・操作の名前・利用者の ID・エラーの種類も置く。要件 3.6 のトークン・署名付き URL・アップロード先の URL の値は、伏せる処理で残さない（2026-11-28 の利用者の判断。既存のやり方に合わせ、原因を追えるようにする）
 
 ### Connector / Server
 
@@ -559,7 +559,7 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
 
 | Method | Endpoint | Request | Response | Errors |
 |--------|----------|---------|----------|--------|
-| POST | /mcp | JSON-RPC（initialize, tools/list, tools/call） | JSON-RPC（`responseMode: 'json'`） | 400 invalid_request, 401, 403 insufficient_scope, 413, 429, 503 temporarily_unavailable |
+| POST | /mcp | JSON-RPC（initialize, tools/list, tools/call） | 2025 年代の要求は SSE（`text/event-stream` の `message` 1 件で閉じる）、2026-07-28 の要求は JSON（`responseMode: 'json'`） | 400 invalid_request, 401, 403 insufficient_scope, 413, 429, 503 temporarily_unavailable |
 | GET, DELETE | /mcp | - | - | 405（SDK の stateless の既定） |
 | GET | /.well-known/oauth-protected-resource/mcp | - | PRM の本文 | - |
 | PUT | /connector-uploads/:slotId | ファイルの本文、`Authorization: Bearer <アップロードのトークン>`、`Content-Type`、`Content-Length` | `{slotId, sha256, size}` | 401, 404, 409, 411, 413, 415, 429 |
@@ -584,6 +584,7 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
 - `createMcpHandler(factory, { legacy: 'stateless', responseMode: 'json', maxRequestBodySize: 4 MiB })`
   - factory は要求ごとに呼ばれ、主体を閉じ込めた新しいサーバーを返す（1.7。GHSA-jm63-cq47-j5jp の対策）
   - Claude は今 2025 年代のプロトコルで話すため、`legacy: 'stateless'` で受ける
+  - `responseMode: 'json'` は 2026-07-28 の要求だけに効く。2025 年代の stateless の要求には、SDK が SSE（`text/event-stream` の `message` 1 件で閉じる）で答え、JSON にするオプションは無い（SDK 2.4.0 で確認）。MCP の仕様は JSON と SSE のどちらも許し、Claude も SSE を読むので、SDK の既定のまま使う（2026-11-28 の利用者の判断）。試験の手助けは SSE を読む
 - 操作の表は `TOOL_DEFINITIONS: readonly RegisteredTool[]`（11 件、`defineTool` で作る）。各操作を `registerTool(name, {title, description, inputSchema, annotations, scopeChallenge}, cb)` で登録する
   - `scopeChallenge` は `scope === 'write'` のときだけ付ける（2.2）。SDK のコールバックの形で、範囲の不足を判定したときに `recordPermissionCheckFailure`（required `scope:write`、`externalClientId`）を呼んでから `insufficient_scope` の挑戦を返す（3.4。範囲の拒否もセキュリティの記録に残す）
   - 読み取りだけの接続にも、書き込みの操作を一覧で示す。呼ぶと 403 の step-up になる
