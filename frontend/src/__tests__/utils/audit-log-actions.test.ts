@@ -309,6 +309,66 @@ describe('原寸の URL の発行の記録の期限（claude-connector 要件3.3
   });
 });
 
+describe('アップロード先の発行の記録の期限（claude-connector 要件3.3。2026-11-28 の利用者の判断）', () => {
+  const expiresAt = '2026-11-28T03:05:00.000Z';
+  const uploadIssuedMetadata = {
+    externalClientId: 'claude-connector',
+    externalAppName: 'Claude',
+    projectId: 'project-1',
+    purpose: 'received_quotation_original',
+    expiresAt,
+    slotId: 'slot-1',
+  };
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('アップロード先の発行の記録は、metadata.expiresAt を画面の日時の表示の形で期限として出す', () => {
+    const items = getAuditLogDetailItems({
+      action: 'CONNECTOR_UPLOAD_ISSUED',
+      metadata: uploadIssuedMetadata,
+    });
+    // 画面の日時の欄（記録の日時）と同じ形（toLocaleString('ja-JP')）
+    const shown = new Date(expiresAt).toLocaleString('ja-JP');
+    expect(items).toEqual([
+      { label: '期限', value: shown },
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+    ]);
+    expect(shown).not.toBe(expiresAt);
+    expect(shown).toMatch(/^2026\/11\/2[78] \d{1,2}:\d{2}:\d{2}$/);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('ほかの種別の記録は、metadata.expiresAt があっても期限を出さない', () => {
+    for (const action of ['DATA_EXPORTED', 'CONSENT_GRANTED', 'PERMISSION_CHECK_FAILED'] as const) {
+      expect(
+        getAuditLogDetailItems({ action, metadata: uploadIssuedMetadata }),
+        action
+      ).not.toContainEqual(expect.objectContaining({ label: '期限' }));
+    }
+    expect(getAuditLogDetailItems({ metadata: uploadIssuedMetadata })).not.toContainEqual(
+      expect.objectContaining({ label: '期限' })
+    );
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('アップロード先の発行の記録でも、expiresAt が日時として読めなければ期限を出さない', () => {
+    for (const value of [undefined, '', 'not-a-date', 1234]) {
+      expect(
+        getAuditLogDetailItems({
+          action: 'CONNECTOR_UPLOAD_ISSUED',
+          metadata: { ...uploadIssuedMetadata, expiresAt: value },
+        }),
+        String(value)
+      ).toEqual([{ label: '外部アプリ', value: 'Claude（claude-connector）' }]);
+    }
+  });
+});
+
 describe('2FA のバックアップコードの使用の種別', () => {
   /**
    * @requirement user-authentication/REQ-40.3: 2FA検証（バックアップコード）の成功を記録し監査ログ画面で種別の名前で表示できる

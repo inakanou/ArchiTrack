@@ -350,14 +350,37 @@ const AUDIT_LOG_DETAIL_FIELDS: readonly {
 ];
 
 /**
+ * アップロード先の発行の記録の期限の表示（claude-connector 要件3.3。2026-11-28 の利用者の判断）
+ *
+ * 発行の記録（CONNECTOR_UPLOAD_ISSUED）は metadata.expiresAt（ISO 8601）に期限を持つ。画面の日時の欄と同じ形
+ * （`toLocaleString('ja-JP')`）で出す。ほかの種別と、日時として読めない値は null
+ */
+function connectorUploadExpiry(log: { action?: AuditLogAction; metadata: unknown }): string | null {
+  if (log.action !== 'CONNECTOR_UPLOAD_ISSUED') {
+    return null;
+  }
+  const metadata = log.metadata as Record<string, unknown>;
+  const value = nonEmptyString(metadata.expiresAt);
+  if (value === null) {
+    return null;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleString('ja-JP');
+}
+
+/**
  * 監査ログの詳細の欄に出す付帯情報（要件40.13）
  *
  * 付帯情報をそのまま出さず、表示してよい項目（ユーザーエージェント・結果・理由・外部アプリ・範囲）だけを返す。
  * connector の出力の記録は、先頭に出力の種別の表示名を加える（claude-connector 要件3.1）。
  * 期限を固定した URL の発行の記録は、その次に期限を加える（claude-connector 要件3.3）。
+ * アップロード先の発行の記録（CONNECTOR_UPLOAD_ISSUED）は、metadata.expiresAt を期限として加える
+ * （claude-connector 要件3.3。2026-11-28 の利用者の判断）。
  * 外部アプリは「名称（識別子）」か識別子の 1 つの欄で出す（claude-connector 要件3.7）
  */
-export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLogDetailItem[] {
+export function getAuditLogDetailItems(
+  log: Pick<AuditLog, 'metadata'> & Partial<Pick<AuditLog, 'action'>>
+): AuditLogDetailItem[] {
   const metadata = log.metadata;
   if (!metadata) {
     return [];
@@ -372,6 +395,10 @@ export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLo
   const connectorExpiry = connectorExportKindExpiry(metadata.kind);
   if (connectorExpiry !== null) {
     items.push({ label: '期限', value: connectorExpiry });
+  }
+  const uploadExpiry = connectorUploadExpiry({ action: log.action, metadata });
+  if (uploadExpiry !== null) {
+    items.push({ label: '期限', value: uploadExpiry });
   }
   for (const { label, value: toValue } of AUDIT_LOG_DETAIL_FIELDS) {
     const value = toValue(metadata);
