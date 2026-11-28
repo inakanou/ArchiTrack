@@ -183,7 +183,7 @@
   - _Depends: 1.3, 2.1, 2.6, 4.3_
   - _Requirements: 3.3, 7.1, 7.2, 7.3, 7.4, 7.5_
 
-- [ ] 4.5 (P) 似た過去単価の検索の操作を作る
+- [x] 4.5 (P) 似た過去単価の検索の操作を作る
   - 見積の編集の権限を確かめ、画面と同じ欄と上限の JSON 向けの入力で、似た単価のサービスを呼ぶ
   - 候補を予算まで詰め、入らなかった数を示す
   - 見積作成の画面の API と同じ入力で同じ候補・並び順・按分の内訳（丸める前の値を含む）・範囲外の伏せ方になり、名称が空や上限超えの入力が欄つきで拒まれることを統合の試験で確かめた状態になる
@@ -402,3 +402,4 @@
 - 4.2：作りは `createSiteSurveyTools`（backend/src/connector/tools/site-survey-tools.ts）。4.3・4.4 はここに足す。SiteSurveyService.findByProjectId も最後に `{id:'asc'}` を足す（2026-11-28 の利用者の判断）。写真の並びは SURVEY_IMAGE_ORDER_BY で、4.4 も同じにする。出力の記録は targetIds=[surveyId, …返した写真ID]、itemCount=写真の枚数で、4.3・4.4 も同じ数え方にする。注釈は findByImageIds でまとめて読む
 - 4.3：get_survey_photos は `SiteSurveyToolDeps.photoRenderer`（必須）を使うので、7 で `createPhotoRenderer({storage})` を組んで渡す。画像の塊と写真の結び付きは並び順だけで示す（説明文に記載）。ID の重なりは refine で拒む。実物の sharp では too_large を起こせないので、6.7 は 2.5 と 4.3 の単体の試験（偽の renderer）で確かめる。9.8 の対象外の登録もこの確かめ方で書く
 - 4.4：get_survey_photo_original_urls は `SiteSurveyToolDeps.signedUrlService`（必須）を使うので、7 で `new SignedUrlService({prisma})` を渡す。ID を省いたときは findById の案件で siteSurvey を 1 回判定し、写真ごとの範囲は getSignedUrlWithValidation が重ねて判定する。URL は結果の data の外（記録・ログ・誤りの文）に出さない
+- 4.5：search_similar_prices は `createSimilarPriceTools`（backend/src/connector/tools/similar-price-tools.ts）で、7 で `new SimilarPriceService({prisma})` を渡す。上限は画面の SIMILAR_PRICE_QUERY_LIMITS をそのまま使い、空白は .trim() で除く。constructionKind だけは空の文字を受けない（画面は指定なしとして受ける。要件には反しないので残した）
