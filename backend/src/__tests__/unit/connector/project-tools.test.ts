@@ -5,7 +5,11 @@
  * 共通の手順の INTERNAL（再試行可）ではなく NOT_FOUND になることを確かめる（5.3）。
  * それ以外の例外は INTERNAL のまま（共通の手順に任せる）
  *
- * Requirements: 5.3
+ * 受領見積書の件数は、画面の案件の詳細と同じく見積依頼の閲覧の権限（estimate_request:read）が
+ * あるときだけ返し、無ければ欄を省く。権限の有無の確かめは拒否ではないため記録しない
+ * （2.7。2026-11-28 の利用者の判断）
+ *
+ * Requirements: 2.7, 5.2, 5.3
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -36,6 +40,7 @@ function allowingGuard(): ConnectorGuard {
   return {
     requirePermission: vi.fn().mockResolvedValue({ allowed: true, projectId: null }),
     authorize: vi.fn().mockResolvedValue({ allowed: true, projectId: PROJECT_ID }),
+    hasPermission: vi.fn().mockResolvedValue(true),
     projectScopeWhere: vi.fn().mockResolvedValue(null),
   };
 }
@@ -94,5 +99,65 @@ describe('get_project の判定の後の不在', () => {
     const [, getProject] = createProjectTools({ guard: allowingGuard(), projectService });
     const error = errorOf(await getProject!.run({ projectId: PROJECT_ID }, ctx, runDeps()));
     expect(error).toMatchObject({ code: 'INTERNAL', retryable: true });
+  });
+});
+
+describe('get_project の受領見積書の件数（2.7, 5.2）', () => {
+  const AT = new Date('2026-11-01T00:00:00.000Z');
+
+  function projectServiceOf(): ProjectToolDeps['projectService'] {
+    return {
+      getProjects: vi.fn(),
+      getProject: vi.fn().mockResolvedValue({
+        id: PROJECT_ID,
+        name: '案件',
+        tradingPartner: null,
+        salesPerson: { id: 'user-1', displayName: '営業' },
+        siteAddress: null,
+        status: 'PREPARING',
+        statusLabel: '準備中',
+        description: null,
+        createdAt: AT,
+        updatedAt: AT,
+      }),
+      getRelatedCounts: vi.fn().mockResolvedValue({ siteSurveys: 2, receivedQuotations: 3 }),
+    };
+  }
+
+  function dataOf(
+    result: Awaited<ReturnType<ReturnType<typeof createProjectTools>[number]['run']>>
+  ): { counts: Record<string, number> } {
+    expect(result.isError).toBeUndefined();
+    const block = result.content[0];
+    return JSON.parse(block?.type === 'text' ? block.text : '') as {
+      counts: Record<string, number>;
+    };
+  }
+
+  it('見積依頼の閲覧の権限があれば、受領見積書の件数を返す', async () => {
+    const guard = allowingGuard();
+    const [, getProject] = createProjectTools({ guard, projectService: projectServiceOf() });
+    const data = dataOf(await getProject!.run({ projectId: PROJECT_ID }, ctx, runDeps()));
+    expect(data.counts).toEqual({ siteSurveys: 2, receivedQuotations: 3 });
+    expect(guard.hasPermission).toHaveBeenCalledWith(ctx, 'estimate_request:read');
+  });
+
+  it('見積依頼の閲覧の権限が無ければ、受領見積書の件数の欄を省き、拒否にしない', async () => {
+    const guard = allowingGuard();
+    vi.mocked(guard.hasPermission).mockResolvedValue(false);
+    const [, getProject] = createProjectTools({ guard, projectService: projectServiceOf() });
+    const data = dataOf(await getProject!.run({ projectId: PROJECT_ID }, ctx, runDeps()));
+    expect(data.counts).toEqual({ siteSurveys: 2 });
+    expect(data.counts).not.toHaveProperty('receivedQuotations');
+    // 記録を残す判定（requirePermission）で見積依頼の権限を問わない
+    expect(guard.requirePermission).not.toHaveBeenCalledWith(ctx, 'estimate_request:read');
+  });
+
+  it('権限の確かめが失敗したときは、画面と同じく件数を出さない側に倒す', async () => {
+    const guard = allowingGuard();
+    vi.mocked(guard.hasPermission).mockRejectedValue(new Error('redis down'));
+    const [, getProject] = createProjectTools({ guard, projectService: projectServiceOf() });
+    const data = dataOf(await getProject!.run({ projectId: PROJECT_ID }, ctx, runDeps()));
+    expect(data.counts).toEqual({ siteSurveys: 2 });
   });
 });

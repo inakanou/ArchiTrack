@@ -49,6 +49,7 @@ function guardOf(allowed: boolean): ConnectorGuard {
           : { allowed: false, error: createToolError('FORBIDDEN') }
       ),
     authorize: vi.fn(),
+    hasPermission: vi.fn().mockResolvedValue(true),
     projectScopeWhere: vi.fn(),
   };
 }

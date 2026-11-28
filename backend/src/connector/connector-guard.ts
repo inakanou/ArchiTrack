@@ -15,6 +15,9 @@
  *   指定の親の側は判定しない）
  * - 論理削除された現場調査（写真の現場調査を含む）は NOT_FOUND にする。閲覧範囲の判定（と範囲外の記録）の後に見る
  * - NOT_FOUND の応答は不在・範囲外・食い違い・論理削除のどれでも同じ（案件や対象の ID を含めない）
+ * - `hasPermission` は、拒否ではなく結果の一部の表示を絞るための権限の有無だけを返し、記録も観測もしない。
+ *   画面の案件の詳細が受領見積書の欄を `RBACService.hasPermission` で絞り、記録を残さないのと同じ
+ *   （get_project の受領見積書の件数。2.7。2026-11-28 の利用者の判断）
  *
  * Requirements: 2.1, 2.3, 2.4, 2.5, 2.6, 2.7, 3.4
  * Design: ConnectorGuard
@@ -90,6 +93,11 @@ export interface ConnectorGuard {
     permission: string,
     target: ParentRef
   ): Promise<GuardDecision>;
+  /**
+   * 権限の有無だけを返す（結果の一部の表示を絞るため。2.7）。拒否ではないため、無くても記録も観測もしない。
+   * 判定は requirePermission と同じ共有の RBACService で、呼び出しごとに確かめる（2.6）
+   */
+  hasPermission(ctx: ConnectorCallContext, permission: string): Promise<boolean>;
   /** 一覧の閲覧範囲の絞り込みの条件（画面の一覧と同じ）。全案件の閲覧なら null */
   projectScopeWhere(ctx: ConnectorCallContext): Promise<Prisma.ProjectWhereInput | null>;
 }
@@ -285,6 +293,10 @@ export function createConnectorGuard(deps: ConnectorGuardDeps): ConnectorGuard {
         return permissionDecision;
       }
       return authorizeTarget(ctx, target);
+    },
+
+    hasPermission(ctx, permission) {
+      return deps.rbac.hasPermission(ctx.principal.userId, permission);
     },
 
     projectScopeWhere(ctx) {

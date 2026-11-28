@@ -442,6 +442,8 @@ interface RunToolDeps {
 | create_upload_slot, register_received_quotation | `estimate_request:update` |
 | search_similar_prices | `estimate:update` |
 
+- 結果の一部の表示を絞る権限（2026-11-28 の利用者の判断。2.7）：get_project の受領見積書の件数は、画面の案件の詳細（detail-summary の `sections.receivedQuotations`。project-management 43.1・43.4）と同じく `estimate_request:read` があるときだけ返す。判定は `hasPermission(ctx, 'estimate_request:read')` で行う。拒否ではないため、権限が無くても `recordPermissionCheckFailure` と観測を呼ばない（画面も `RBACService.hasPermission` を直に呼び、記録しない）
+
 ```typescript
 export type ParentRef =
   | { readonly kind: 'project'; readonly projectId: string }
@@ -457,6 +459,8 @@ export type GuardDecision =
 export interface ConnectorGuard {
   requirePermission(ctx: ConnectorCallContext, permission: string): Promise<GuardDecision>;
   authorize(ctx: ConnectorCallContext, permission: string, target: ParentRef): Promise<GuardDecision>;
+  /** 表示を絞るための権限の有無。記録も観測もしない（2026-11-28 の利用者の判断） */
+  hasPermission(ctx: ConnectorCallContext, permission: string): Promise<boolean>;
   projectScopeWhere(ctx: ConnectorCallContext): Promise<Prisma.ProjectWhereInput | null>;
 }
 ```
@@ -602,7 +606,7 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
 | 操作 | 範囲 | 入力 | 結果 | 出力の種別 | Req |
 |------|------|------|------|------------|-----|
 | list_projects | read | `search?`, `status?[]`, `cursor?` | 案件の一覧（名称・顧客・状態・現場住所・営業担当・工事担当。概要は除く）、1 ページ 50 件、`nextCursor?` | `connector_project_list`（案件なし） | 5.1, 5.3 |
-| get_project | read | `projectId` | 詳細画面の基本の情報（名称・顧客・営業担当・工事担当・現場住所・状態・概要）、現場調査と受領見積書の件数 | `connector_project_detail` | 5.2, 5.3 |
+| get_project | read | `projectId` | 詳細画面の基本の情報（名称・顧客・営業担当・工事担当・現場住所・状態・概要）、現場調査と受領見積書の件数（受領見積書の件数は `estimate_request:read` があるときだけ。無ければ欄を省く。2026-11-28 の利用者の判断） | `connector_project_detail` | 2.7, 5.2, 5.3 |
 | list_site_surveys | read | `projectId`, `cursor?` | 現場調査ごとの名称・調査日・写真の枚数（`imageCount`）、1 回 50 件、`nextCursor?` | `connector_site_survey_list` | 6.1 |
 | get_site_survey | read | `projectId`, `siteSurveyId`, `cursor?` | 調査の情報、写真ごとの識別子・並び順・コメント・注釈の要約（画像なし。1 回 50 枚までを予算まで詰め、続きは `nextCursor`） | `connector_site_survey_detail` | 6.2, 6.4 |
 | get_survey_photos | read | `siteSurveyId`, `imageIds`（1〜10） | 写真ごとの縮小画像（image の塊）、`annotated`、注釈の要約、コメント、`imageOmitted?` と理由。予算に入らなかった ID は `remainingImageIds` | `connector_survey_images` | 6.3-6.7 |
@@ -621,6 +625,8 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
   - 原寸の取り出しは R2（Cloudflare）の署名付き URL へ直接行き、Railway を通らない
 - list_projects：`getProjects({search, status}, {page, limit:50}, 既定の並び, guard.projectScopeWhere(ctx))`。検索の欄は画面の一覧と同じ（5.1）
 - get_project：`guard.authorize('project:read', {kind:'project'})` の後に `getProject` と `getRelatedCounts`。論理削除された案件は `getProject` が見つからないとして扱う（5.3）
+  - 受領見積書の件数（`counts.receivedQuotations`）は、画面の案件の詳細と同じく `guard.hasPermission(ctx, 'estimate_request:read')` が真のときだけ入れ、偽なら欄を省く（2.7。2026-11-28 の利用者の判断）。拒否ではなく表示を絞るだけなので、PERMISSION_CHECK_FAILED を記録しない。確かめが失敗したときは、画面と同じく出さない側に倒す
+  - 操作の説明文にこの扱いを書く（範囲の印は「読み取り」のまま）
 - get_site_survey・get_survey_photos・get_survey_photo_original_urls
   - 親の解決と、現場調査の `deletedAt` の確認は ConnectorGuard が行う
   - `imageIds` のどれかが指定の現場調査に属さなければ、全体を `NOT_FOUND` にする（2.5）

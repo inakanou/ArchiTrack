@@ -6,10 +6,12 @@
  * - 一覧は閲覧範囲の中だけを、画面の一覧と同じ検索と状態で絞り込み、概要を入れずに 1 回 50 件で返し、
  *   続きの手掛かりで重なりも抜けもなく次の 50 件を取れる（5.1）
  * - 詳細は詳細画面の基本の情報と、現場調査と受領見積書の件数（論理削除を除く）を返す（5.2）
+ * - 受領見積書の件数は、画面の案件の詳細と同じく見積依頼の閲覧の権限があるときだけ返し、
+ *   無ければ欄を省く。拒否ではないため権限の拒否を記録しない（2.7。2026-11-28 の利用者の判断）
  * - 論理削除された案件は一覧にも詳細にも出ず、範囲外の案件の詳細は不在と同じ NOT_FOUND になる（5.3）
  * - 出力の記録の内容（種別・案件・返した件数と ID）が返り、共通の手順で外部アプリつきの記録になる（3.1）
  *
- * Requirements: 5.1, 5.2, 5.3
+ * Requirements: 2.7, 5.1, 5.2, 5.3
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
@@ -42,6 +44,9 @@ import { createTestUser } from './test-user-factory.js';
 const MARK = 'test-cc41-project-tools';
 const MEMBER_ROLE = `${MARK}-member`;
 const NO_PERMISSION_ROLE = `${MARK}-none`;
+/** project:read と estimate_request:read を持つロール（画面で受領見積書の件数が見える利用者） */
+const ESTIMATE_READER_ROLE = `${MARK}-estimate-reader`;
+const TEST_ROLES = [MEMBER_ROLE, NO_PERMISSION_ROLE, ESTIMATE_READER_ROLE];
 const CLIENT_ID = `${MARK}-client`;
 const PAGED_PROJECT_COUNT = 55;
 /** 更新日時がすべて同じ案件の数（1 ページの 50 件を超える） */
@@ -83,6 +88,8 @@ describe('案件の一覧と詳細の操作（統合・実 DB）', () => {
   const tiedProjectIds: string[] = [];
   let adminId: string;
   let noPermissionId: string;
+  /** 案件 alpha の工事担当で、見積依頼の閲覧の権限を持つ */
+  let estimateReaderId: string;
   /** 名前 → 案件 ID */
   const projects = new Map<string, string>();
 
@@ -124,9 +131,9 @@ describe('案件の一覧と詳細の操作（統合・実 DB）', () => {
     await prisma.userRole.deleteMany({ where: { userId: { in: userIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.rolePermission.deleteMany({
-      where: { role: { name: { in: [MEMBER_ROLE, NO_PERMISSION_ROLE] } } },
+      where: { role: { name: { in: TEST_ROLES } } },
     });
-    await prisma.role.deleteMany({ where: { name: { in: [MEMBER_ROLE, NO_PERMISSION_ROLE] } } });
+    await prisma.role.deleteMany({ where: { name: { in: TEST_ROLES } } });
   }
 
   async function createUser(suffix: string, roleName: string): Promise<string> {
@@ -186,9 +193,22 @@ describe('案件の一覧と詳細の操作（統合・実 DB）', () => {
     await prisma.role.create({
       data: { name: NO_PERMISSION_ROLE, description: 'claude-connector タスク 4.1 の検証用' },
     });
+    const estimateReader = await prisma.role.create({
+      data: { name: ESTIMATE_READER_ROLE, description: 'claude-connector タスク 4.1 の検証用' },
+    });
+    const estimateRequestRead = await prisma.permission.findFirstOrThrow({
+      where: { resource: 'estimate_request', action: 'read' },
+    });
+    await prisma.rolePermission.createMany({
+      data: [
+        { roleId: estimateReader.id, permissionId: permission.id },
+        { roleId: estimateReader.id, permissionId: estimateRequestRead.id },
+      ],
+    });
 
     salesId = await createUser('sales', MEMBER_ROLE);
-    const constructionId = await createUser('construction', MEMBER_ROLE);
+    const constructionId = await createUser('construction', ESTIMATE_READER_ROLE);
+    estimateReaderId = constructionId;
     pagerId = await createUser('pager', MEMBER_ROLE);
     tiedId = await createUser('tied', MEMBER_ROLE);
     noPermissionId = await createUser('none', NO_PERMISSION_ROLE);
@@ -420,10 +440,10 @@ describe('案件の一覧と詳細の操作（統合・実 DB）', () => {
   });
 
   describe('get_project（5.2, 5.3）', () => {
-    it('詳細画面の基本の情報と、論理削除を除く現場調査と受領見積書の件数を返す', async () => {
+    it('詳細画面の基本の情報と、論理削除を除く現場調査と受領見積書の件数を返す（見積依頼の閲覧の権限あり）', async () => {
       const id = projectId('alpha');
       const outcome = expectOk(
-        await tools.getProject.execute({ projectId: id }, contextOf(salesId))
+        await tools.getProject.execute({ projectId: id }, contextOf(estimateReaderId))
       );
       expect(outcome.data.project).toMatchObject({
         id,
@@ -443,6 +463,27 @@ describe('案件の一覧と詳細の操作（統合・実 DB）', () => {
         targetIds: [id],
         itemCount: 1,
       });
+    });
+
+    it('見積依頼の閲覧の権限が無ければ、受領見積書の件数の欄を省き、権限の拒否を記録しない（2.7）', async () => {
+      const id = projectId('alpha');
+      const deniedLogs = () =>
+        prisma.auditLog.count({ where: { action: 'PERMISSION_CHECK_FAILED', actorId: salesId } });
+      const before = await deniedLogs();
+
+      const outcome = expectOk(
+        await tools.getProject.execute({ projectId: id }, contextOf(salesId))
+      );
+      expect(outcome.data.project).toMatchObject({ id, name: `${MARK}-alpha` });
+      expect(outcome.data.counts).toEqual({ siteSurveys: 2 });
+      expect(outcome.data.counts).not.toHaveProperty('receivedQuotations');
+      expect(outcome.export).toEqual({
+        kind: 'connector_project_detail',
+        projectId: id,
+        targetIds: [id],
+        itemCount: 1,
+      });
+      expect(await deniedLogs()).toBe(before);
     });
 
     it('論理削除された案件と範囲外の案件は、不在と同じ NOT_FOUND にする', async () => {
@@ -511,7 +552,8 @@ describe('案件の一覧と詳細の操作（統合・実 DB）', () => {
       const detailData = JSON.parse(
         detailText?.type === 'text' ? detailText.text : ''
       ) as GetProjectResult;
-      expect(detailData.counts).toEqual({ siteSurveys: 2, receivedQuotations: 1 });
+      // salesId は見積依頼の閲覧の権限を持たないため、受領見積書の件数の欄は無い
+      expect(detailData.counts).toEqual({ siteSurveys: 2 });
 
       const logs = await prisma.auditLog.findMany({
         where: { action: 'DATA_EXPORTED', actorId: salesId },

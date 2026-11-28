@@ -99,6 +99,7 @@ async function connectorCreateInput(
   const guard: ConnectorGuard = {
     requirePermission: vi.fn(),
     authorize: vi.fn().mockResolvedValue({ allowed: true, projectId: PROJECT_ID }),
+    hasPermission: vi.fn().mockResolvedValue(true),
     projectScopeWhere: vi.fn(),
   };
   const { registerReceivedQuotation } = createReceivedQuotationToolDefinitions({

@@ -7,6 +7,7 @@
  * - 親の食い違いは NOT_FOUND。実際の案件が範囲外のときだけ記録する（2.5）
  * - 論理削除された現場調査は NOT_FOUND（2.5）
  * - 操作と権限の対応は画面と同じ（2.7）
+ * - 表示を絞るための権限の有無は、無くても記録も観測もしない（2.7）
  *
  * Requirements: 2.1, 2.3, 2.4, 2.5, 2.6, 2.7, 3.4
  * Design: ConnectorGuard
@@ -288,6 +289,18 @@ describe('ConnectorGuard', () => {
       });
       s.fixture.access.set(PROJECT_A, 'out_of_scope');
       expect(await s.guard.authorize(CTX, 'project:read', target)).toEqual(notFoundResponse);
+    });
+  });
+
+  describe('表示を絞るための権限の有無（2.7。2026-11-28 の利用者の判断）', () => {
+    it('権限の有無を呼び出しごとに返し、無くても記録も観測もしない', async () => {
+      expect(await s.guard.hasPermission(CTX, 'estimate_request:read')).toBe(true);
+      s.fixture.permissions.delete('estimate_request:read');
+      expect(await s.guard.hasPermission(CTX, 'estimate_request:read')).toBe(false);
+      expect(s.hasPermission).toHaveBeenCalledTimes(2);
+      expect(s.hasPermission).toHaveBeenLastCalledWith(USER_ID, 'estimate_request:read');
+      expect(s.recordPermissionDenied).not.toHaveBeenCalled();
+      expect(s.observe).not.toHaveBeenCalled();
     });
   });
 

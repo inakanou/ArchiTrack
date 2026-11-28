@@ -66,6 +66,7 @@ function allowingGuard(): ConnectorGuard {
   return {
     requirePermission: vi.fn().mockResolvedValue({ allowed: true, projectId: null }),
     authorize: vi.fn().mockResolvedValue({ allowed: true, projectId: PROJECT_ID }),
+    hasPermission: vi.fn().mockResolvedValue(true),
     projectScopeWhere: vi.fn().mockResolvedValue(null),
   };
 }

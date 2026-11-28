@@ -7,18 +7,24 @@
  *   手掛かりの鍵には検索と状態（並べ替えて重複を除いたもの）を入れる。概要は一覧に入れない
  * - get_project：権限と閲覧範囲を判定した後に、詳細画面と同じ `getProject` と `getRelatedCounts` を呼び、
  *   基本の情報と、現場調査と受領見積書の件数を返す（5.2）。工期は返さない（要件 5.2 の見直し）
+ * - 受領見積書の件数は、画面の案件の詳細（detail-summary の sections.receivedQuotations。
+ *   project-management 43.1・43.4）と同じく、見積依頼の閲覧の権限（estimate_request:read）があるときだけ返し、
+ *   無ければ counts から欄を省く（2.7。2026-11-28 の利用者の判断）。拒否ではなく表示を絞るだけなので、
+ *   `guard.hasPermission` で問い、権限の拒否（PERMISSION_CHECK_FAILED）を記録しない。確かめが失敗したときは
+ *   画面と同じく出さない側に倒す
  * - 論理削除された案件は、一覧は `getProjects` の条件で、詳細は閲覧範囲の判定（不在）で出さない。
  *   判定の後に消された案件の `ProjectNotFoundError` も NOT_FOUND に替える（5.3。替えないと INTERNAL になる）
  * - 出力の記録は、実際に返した案件の ID と件数で返す（一覧は案件なしの種別。3.1）
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 5.1, 5.2, 5.3
+ * Requirements: 2.7, 5.1, 5.2, 5.3
  * Design: ProjectTools（Connector / Tools）、ResultBudget（ページ送り）
  */
 
 import { ProjectNotFoundError } from '../../errors/projectError.js';
 import type { ProjectService } from '../../services/project.service.js';
 import type { ProjectStatus } from '../../types/project.types.js';
+import logger from '../../utils/logger.js';
 import { CONNECTOR_TOOL_PERMISSIONS, type ConnectorGuard } from '../connector-guard.js';
 import type {
   ConnectorCallContext,
@@ -39,6 +45,9 @@ import {
 
 export const LIST_PROJECTS_TOOL_NAME = 'list_projects';
 export const GET_PROJECT_TOOL_NAME = 'get_project';
+
+/** 受領見積書の件数を返すのに要る権限（画面の案件の詳細の受領見積書の欄と同じ。2.7） */
+const RECEIVED_QUOTATION_COUNT_PERMISSION = 'estimate_request:read';
 
 /** 画面の案件の一覧の既定の並び（更新日時の新しい順） */
 const DEFAULT_PROJECT_SORT = { sort: 'updatedAt', order: 'desc' } as const;
@@ -104,7 +113,8 @@ export interface ProjectDetailItem {
 
 export interface GetProjectResult {
   readonly project: ProjectDetailItem;
-  readonly counts: { readonly siteSurveys: number; readonly receivedQuotations: number };
+  /** 受領見積書の件数は、見積依頼の閲覧の権限があるときだけ入る（2.7） */
+  readonly counts: { readonly siteSurveys: number; readonly receivedQuotations?: number };
 }
 
 export interface ProjectToolDefinitions {
@@ -201,11 +211,27 @@ export function createProjectToolDefinitions(deps: ProjectToolDeps): ProjectTool
     },
   };
 
+  /**
+   * 受領見積書の件数を返してよいか（画面の canReadEstimateRequests と同じ扱い）。
+   * 表示を絞るだけなので記録を残さない `guard.hasPermission` で問い、失敗したときは出さない側に倒す
+   */
+  async function canReadReceivedQuotations(ctx: ConnectorCallContext): Promise<boolean> {
+    try {
+      return await deps.guard.hasPermission(ctx, RECEIVED_QUOTATION_COUNT_PERMISSION);
+    } catch (error) {
+      logger.warn(
+        { userId: ctx.principal.userId, clientId: ctx.principal.clientId, error },
+        'Failed to check estimate_request:read for get_project'
+      );
+      return false;
+    }
+  }
+
   const getProject: ToolDefinition<GetProjectInput, GetProjectResult> = {
     name: GET_PROJECT_TOOL_NAME,
     title: '案件の詳細',
     description:
-      '案件の詳細画面と同じ基本の情報（名称・顧客・営業担当・工事担当・現場住所・状態・概要）と、現場調査と受領見積書の件数を返す（範囲：読み取り）',
+      '案件の詳細画面と同じ基本の情報（名称・顧客・営業担当・工事担当・現場住所・状態・概要）と、現場調査と受領見積書の件数を返す。受領見積書の件数は、画面と同じく見積依頼の閲覧の権限があるときだけ返し、無ければ counts に receivedQuotations の欄を入れない（範囲：読み取り）',
     scope: 'read',
     inputSchema: getProjectInputSchema,
     annotations: READ_ANNOTATIONS,
@@ -224,10 +250,12 @@ export function createProjectToolDefinitions(deps: ProjectToolDeps): ProjectTool
 
       let detail: Awaited<ReturnType<ProjectToolDeps['projectService']['getProject']>>;
       let counts: Awaited<ReturnType<ProjectToolDeps['projectService']['getRelatedCounts']>>;
+      let includeReceivedQuotations: boolean;
       try {
-        [detail, counts] = await Promise.all([
+        [detail, counts, includeReceivedQuotations] = await Promise.all([
           deps.projectService.getProject(input.projectId),
           deps.projectService.getRelatedCounts(input.projectId),
+          canReadReceivedQuotations(ctx),
         ]);
       } catch (error) {
         // 判定の後に論理削除された案件も、不在として扱う（5.3）
@@ -262,7 +290,7 @@ export function createProjectToolDefinitions(deps: ProjectToolDeps): ProjectTool
           },
           counts: {
             siteSurveys: counts.siteSurveys,
-            receivedQuotations: counts.receivedQuotations,
+            ...(includeReceivedQuotations ? { receivedQuotations: counts.receivedQuotations } : {}),
           },
         },
         export: {
