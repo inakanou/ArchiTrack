@@ -191,7 +191,7 @@
   - _Boundary: SimilarPriceTools_
   - _Requirements: 8.1, 8.2, 8.3, 8.4_
 
-- [ ] 4.6 (P) 受領見積書の一覧と詳細の操作を作る
+- [x] 4.6 (P) 受領見積書の一覧と詳細の操作を作る
   - 一覧は見積依頼の無いものを含めて、識別子・業者名・見積日・見積の区別・合計・原本の指紋・読取の確認と経路を 1 回 50 件で返す
   - 詳細は案件の照合の後に、一覧の欄・同じ指紋の件数・明細行（予算まで詰め、続きは手掛かり）を返す
   - 論理削除された受領見積書と、論理削除された見積依頼の配下のものが出ず、明細行 300 行の受領見積書を続きの手掛かりで全件取れることを統合の試験で確かめた状態になる
@@ -403,3 +403,4 @@
 - 4.3：get_survey_photos は `SiteSurveyToolDeps.photoRenderer`（必須）を使うので、7 で `createPhotoRenderer({storage})` を組んで渡す。画像の塊と写真の結び付きは並び順だけで示す（説明文に記載）。ID の重なりは refine で拒む。実物の sharp では too_large を起こせないので、6.7 は 2.5 と 4.3 の単体の試験（偽の renderer）で確かめる。9.8 の対象外の登録もこの確かめ方で書く
 - 4.4：get_survey_photo_original_urls は `SiteSurveyToolDeps.signedUrlService`（必須）を使うので、7 で `new SignedUrlService({prisma})` を渡す。ID を省いたときは findById の案件で siteSurvey を 1 回判定し、写真ごとの範囲は getSignedUrlWithValidation が重ねて判定する。URL は結果の data の外（記録・ログ・誤りの文）に出さない
 - 4.5：search_similar_prices は `createSimilarPriceTools`（backend/src/connector/tools/similar-price-tools.ts）で、7 で `new SimilarPriceService({prisma})` を渡す。上限は画面の SIMILAR_PRICE_QUERY_LIMITS をそのまま使い、空白は .trim() で除く。constructionKind だけは空の文字を受けない（画面は指定なしとして受ける。要件には反しないので残した）
+- 4.6：`createReceivedQuotationTools(deps)` は received-quotation-tools.ts にあり、7 で `{guard, receivedQuotationService}` を渡す。6.x の register_received_quotation も同じファイルに足す。一覧は Service が全件を返すので、操作の側で submittedAt desc → id asc に並べてから切る（design 485）。明細行は sortOrder → id。一覧の欄には、要件の欄に加えて name・estimateRequestId・readingConfirmedAt・total を返す
