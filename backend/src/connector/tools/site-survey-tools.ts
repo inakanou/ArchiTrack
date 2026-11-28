@@ -1,5 +1,5 @@
 /**
- * @fileoverview 現場調査の一覧と詳細の操作（claude-connector タスク 4.2）
+ * @fileoverview 現場調査の一覧・詳細・写真の操作（claude-connector タスク 4.2, 4.3）
  *
  * - list_site_surveys：案件の権限と閲覧範囲を判定した後に、画面の一覧と同じ
  *   `SiteSurveyService.findByProjectId` を調査日の新しい順で呼び、現場調査ごとの名称・調査日・写真の枚数を
@@ -12,19 +12,28 @@
  *   続きは `encodeCursor(次の位置)`（`paging: 'packed'`）で、手掛かりの鍵は案件と現場調査の ID
  * - 注釈は返す範囲の写真の分だけを `AnnotationService.findByImageIds` で 1 回でまとめて読み、
  *   `summarizeAnnotations` で要約する。コメントなどの文字の欄は 2,000 字で切り、`truncatedFields` で示す
- * - 判定の後に現場調査が論理削除され `findById` が null を返したときは NOT_FOUND にする（替えないと INTERNAL になる）
+ * - get_survey_photos：写真の ID（1〜10 個）ごとに、指定の現場調査を親として ConnectorGuard で判定する。
+ *   どれかが拒まれれば、全体をその誤り（属さない・不在・範囲外は NOT_FOUND）にし、画像を作らない（2.5）。
+ *   判定の後に `SiteSurveyService.findById` で写真の行を読み、注釈を 1 回でまとめて読んで要約し、
+ *   コメントを 2,000 字で切って PhotoRenderer に指定の順で渡す。PhotoRenderer は注釈付きの縮小画像を優先して
+ *   縮め、取り出せない・縮めても入らない画像は外して理由を示し、予算に入らない写真は `remainingImageIds` で返す
+ *   （6.3〜6.7）。写真ごとの文字の欄は `toPhotoTextEntry` の形で、画像の塊は画像を外さなかった写真の順に並ぶ
+ * - 判定の後に現場調査が論理削除され `findById` が null を返したとき（写真が消えたときも）は NOT_FOUND にする
+ *   （替えないと INTERNAL になる）
  * - 出力の記録は、実際に返した ID と件数で返す（3.1）
  *   - 一覧：返した現場調査の ID と件数
- *   - 詳細：現場調査の ID とその回に返した写真の ID、件数は返した写真の枚数
- * - 写真をまとめて返す操作（4.3）と原寸の URL の操作（4.4）は、それぞれのタスクがこのファイルに足す
+ *   - 詳細・写真：現場調査の ID とその回に返した写真の ID、件数は返した写真の枚数。
+ *     写真は画像を外した写真も数え、予算に入らず残した写真は数えない
+ * - 原寸の URL の操作（4.4）は、そのタスクがこのファイルに足す
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 6.1, 6.2, 6.4
- * Design: SiteSurveyTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、AnnotationSummary
+ * Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7
+ * Design: SiteSurveyTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、AnnotationSummary、
+ *   PhotoRenderer
  */
 
 import type { AnnotationService } from '../../services/annotation.service.js';
-import type { SiteSurveyService } from '../../services/site-survey.service.js';
+import type { SiteSurveyService, SurveyImageInfo } from '../../services/site-survey.service.js';
 import { summarizeAnnotations, type AnnotationSummary } from '../annotation-summary.js';
 import { CONNECTOR_TOOL_PERMISSIONS, type ConnectorGuard } from '../connector-guard.js';
 import type {
@@ -32,30 +41,47 @@ import type {
   RegisteredTool,
   ToolAnnotations,
   ToolDefinition,
+  ToolImage,
   ToolOutcome,
 } from '../connector.types.js';
 import {
+  toPhotoTextEntry,
+  type PhotoRenderer,
+  type PhotoTextEntry,
+  type SurveyImageRecord,
+} from '../photo-renderer.js';
+import {
   createResultBudget,
   RESULT_LIST_PAGE_SIZE,
+  RESULT_TARGET_CHARS,
   truncateLongTextFields,
 } from '../result-budget.js';
 import { defineTool } from '../run-tool.js';
 import { createToolError } from '../tool-errors.js';
 import {
   getSiteSurveyInputSchema,
+  getSurveyPhotosInputSchema,
   listSiteSurveysInputSchema,
   type GetSiteSurveyInput,
+  type GetSurveyPhotosInput,
   type ListSiteSurveysInput,
 } from './site-survey-tools.schemas.js';
 
 export const LIST_SITE_SURVEYS_TOOL_NAME = 'list_site_surveys';
 export const GET_SITE_SURVEY_TOOL_NAME = 'get_site_survey';
+export const GET_SURVEY_PHOTOS_TOOL_NAME = 'get_survey_photos';
 
 /** 現場調査の一覧の並び（調査日の新しい順） */
 const SITE_SURVEY_LIST_SORT = { sort: 'surveyDate', order: 'desc' } as const;
 
 /** 現場調査の詳細で 1 回に返す写真の上限 */
 export const SITE_SURVEY_DETAIL_PAGE_SIZE = 50;
+
+/**
+ * 写真 1 枚の文字の欄のうち、PhotoRenderer の測り（`measurePhoto`）に入らない分の上限。
+ * 配列の区切りの ',' と、コメントを切ったときの `"truncatedFields":["comment"]` とその前の ','
+ */
+const PHOTO_ENTRY_EXTRA_CHARS = 1 + JSON.stringify({ truncatedFields: ['comment'] }).length;
 
 const READ_ANNOTATIONS: ToolAnnotations = {
   readOnlyHint: true,
@@ -68,6 +94,8 @@ export interface SiteSurveyToolDeps {
   readonly guard: ConnectorGuard;
   readonly siteSurveyService: Pick<SiteSurveyService, 'findByProjectId' | 'findById'>;
   readonly annotationService: Pick<AnnotationService, 'findByImageIds'>;
+  /** 写真の画像の選択と縮小（get_survey_photos） */
+  readonly photoRenderer: Pick<PhotoRenderer, 'renderBatch'>;
 }
 
 /** 一覧の 1 件（メモは入れない） */
@@ -124,9 +152,22 @@ export interface GetSiteSurveyResult {
   readonly asOf: string;
 }
 
+/** 写真 1 枚の文字の欄（`toPhotoTextEntry` の形）。コメントを 2,000 字で切ったときだけ欄の名前を足す */
+export type SurveyPhotoEntry = PhotoTextEntry & { readonly truncatedFields?: readonly string[] };
+
+export interface GetSurveyPhotosResult {
+  readonly siteSurveyId: string;
+  /** この回に返す写真（指定の順）。画像の塊は、このうち imageOmitted の無い写真の順に並ぶ */
+  readonly photos: readonly SurveyPhotoEntry[];
+  /** 予算に入らず返さなかった写真の ID（指定の順）。次の呼び出しの imageIds に渡す */
+  readonly remainingImageIds: readonly string[];
+  readonly asOf: string;
+}
+
 export interface SiteSurveyToolDefinitions {
   readonly listSiteSurveys: ToolDefinition<ListSiteSurveysInput, ListSiteSurveysResult>;
   readonly getSiteSurvey: ToolDefinition<GetSiteSurveyInput, GetSiteSurveyResult>;
+  readonly getSurveyPhotos: ToolDefinition<GetSurveyPhotosInput, GetSurveyPhotosResult>;
 }
 
 /** @db.Date の調査日を YYYY-MM-DD にする */
@@ -316,11 +357,124 @@ export function createSiteSurveyToolDefinitions(
     },
   };
 
-  return { listSiteSurveys, getSiteSurvey };
+  const getSurveyPhotos: ToolDefinition<GetSurveyPhotosInput, GetSurveyPhotosResult> = {
+    name: GET_SURVEY_PHOTOS_TOOL_NAME,
+    title: '現場調査の写真',
+    description:
+      '現場調査の写真を 1 回に 1〜10 枚、指定の順に返す。写真ごとに縮小画像（注釈付きの縮小画像があればそれ。annotated で示す）・注釈の要約（種類・文字・寸法の値）・コメントを返す。画像の塊は photos のうち imageOmitted の無い写真の順に並ぶ。画像を取り出せない・縮めても入らない写真は imageOmitted に理由を示し、文字だけを返す。結果の上限に入らなかった写真の ID は remainingImageIds で返すので、それを imageIds に渡して続きを取る。写真の ID は get_site_survey で得る（範囲：読み取り）',
+    scope: 'read',
+    inputSchema: getSurveyPhotosInputSchema,
+    annotations: READ_ANNOTATIONS,
+
+    async execute(
+      input: GetSurveyPhotosInput,
+      ctx: ConnectorCallContext
+    ): Promise<ToolOutcome<GetSurveyPhotosResult>> {
+      // 写真ごとに親の一致を判定し、1 枚でも拒まれれば全体を拒む（2.5）
+      for (const imageId of input.imageIds) {
+        const decision = await deps.guard.authorize(
+          ctx,
+          CONNECTOR_TOOL_PERMISSIONS.get_survey_photos,
+          { kind: 'surveyImage', siteSurveyId: input.siteSurveyId, imageId }
+        );
+        if (!decision.allowed) {
+          return { ok: false, error: decision.error };
+        }
+      }
+
+      const detail = await deps.siteSurveyService.findById(input.siteSurveyId);
+      // 判定の後に論理削除された現場調査や、消えた写真も、不在として扱う
+      if (detail === null) {
+        return { ok: false, error: createToolError('NOT_FOUND') };
+      }
+      const imagesById = new Map(detail.images.map((image) => [image.id, image]));
+      const images: SurveyImageInfo[] = [];
+      for (const imageId of input.imageIds) {
+        const image = imagesById.get(imageId);
+        if (image === undefined) {
+          return { ok: false, error: createToolError('NOT_FOUND') };
+        }
+        images.push(image);
+      }
+
+      const annotations = await deps.annotationService.findByImageIds(
+        [...input.imageIds],
+        detail.id
+      );
+      const truncatedById = new Map<string, readonly string[]>();
+      const records = images.map((image): SurveyImageRecord => {
+        const { item: cut, truncatedFields } = truncateLongTextFields({ comment: image.comment });
+        if (truncatedFields.length > 0) {
+          truncatedById.set(image.id, truncatedFields);
+        }
+        return {
+          id: image.id,
+          originalPath: image.originalPath,
+          annotatedThumbnailPath: image.annotatedThumbnailPath,
+          comment: cut.comment,
+          annotations: summarizeAnnotations(annotations[image.id]?.data ?? null),
+        };
+      });
+
+      // 写真の外の文字（現場調査の ID・残りの ID・時刻）は、残りの ID が全件のときで見積もる
+      const fixedChars =
+        JSON.stringify({
+          siteSurveyId: detail.id,
+          photos: [],
+          remainingImageIds: input.imageIds,
+          asOf: ctx.now.toISOString(),
+        }).length +
+        records.length * PHOTO_ENTRY_EXTRA_CHARS;
+      const batch = await deps.photoRenderer.renderBatch(records, RESULT_TARGET_CHARS - fixedChars);
+
+      const recordsById = new Map(records.map((record) => [record.id, record]));
+      const photos: SurveyPhotoEntry[] = [];
+      const imageBlocks: ToolImage[] = [];
+      for (const { imageId, photo } of batch.rendered) {
+        const record = recordsById.get(imageId);
+        if (record === undefined) {
+          continue;
+        }
+        const entry = toPhotoTextEntry(record, photo);
+        const truncatedFields = truncatedById.get(imageId);
+        photos.push(truncatedFields === undefined ? entry : { ...entry, truncatedFields });
+        if (photo.image !== null) {
+          imageBlocks.push(photo.image);
+        }
+      }
+      const photoIds = photos.map((photo) => photo.imageId);
+
+      return {
+        ok: true,
+        data: {
+          siteSurveyId: detail.id,
+          photos,
+          remainingImageIds: [...batch.remainingImageIds],
+          asOf: ctx.now.toISOString(),
+        },
+        images: imageBlocks,
+        export: {
+          kind: 'connector_survey_images',
+          projectId: detail.projectId,
+          targetIds: [detail.id, ...photoIds],
+          itemCount: photoIds.length,
+        },
+      };
+    },
+  };
+
+  return { listSiteSurveys, getSiteSurvey, getSurveyPhotos };
 }
 
-/** 操作の表（タスク 7）に収める形にした現場調査の操作。並びは list_site_surveys, get_site_survey */
+/**
+ * 操作の表（タスク 7）に収める形にした現場調査の操作。
+ * 並びは list_site_surveys, get_site_survey, get_survey_photos
+ */
 export function createSiteSurveyTools(deps: SiteSurveyToolDeps): readonly RegisteredTool[] {
   const definitions = createSiteSurveyToolDefinitions(deps);
-  return [defineTool(definitions.listSiteSurveys), defineTool(definitions.getSiteSurvey)];
+  return [
+    defineTool(definitions.listSiteSurveys),
+    defineTool(definitions.getSiteSurvey),
+    defineTool(definitions.getSurveyPhotos),
+  ];
 }

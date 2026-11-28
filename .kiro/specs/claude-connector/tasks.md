@@ -165,7 +165,7 @@
   - _Boundary: SiteSurveyTools_
   - _Requirements: 6.1, 6.2, 6.4_
 
-- [ ] 4.3 写真をまとめて返す操作を作る
+- [x] 4.3 写真をまとめて返す操作を作る
   - 1 回に 1〜10 枚の写真の ID を受け、写真ごとの縮小画像・注釈付きかどうか・注釈の要約・コメントを予算まで詰めて返し、残りの ID を返す
   - どれかの写真が指定の現場調査に属さなければ、全体を「存在しない」にする
   - 画像を外した写真も返した件数と出力の記録に数える
@@ -400,3 +400,4 @@
 - 3.2：`ConnectorDeps` は `{ nodeEnv, tools, prisma }`（app.ts は今 `tools: []`、7 で表を渡す）。step-up の挑戦は `scope="read write"`（同意は読み取りが必須のため。判定は write の有無）。入力の検査は design 511 のとおり SDK が `inputSchema` で行い、誤りは `Input validation error: …<path>: <message>` で返るので、4〜6 の各スキーマは日本語の message を持たせる。主体は AuthInfo を鍵の WeakMap で渡す。試験の手助けは backend/src/__tests__/integration/connector-mcp-client.ts（同意の流れでトークンを得て SSE を読む）
 - 4.1：作りは `createProjectTools(deps)`（backend/src/connector/tools/project-tools.ts）。スキーマは同じ所の project-tools.schemas.ts で、日本語の message と、知らない欄を伝える error map を持つ。ProjectService.buildOrderBy は、どの並びでも最後に `{id:'asc'}` を足す（2026-11-28 の利用者の判断で design 108 の例外）。一覧の操作の同点は id の昇順で決まる。判定の後に対象が消えたら、各 Service の NotFound を NOT_FOUND に替える
 - 4.2：作りは `createSiteSurveyTools`（backend/src/connector/tools/site-survey-tools.ts）。4.3・4.4 はここに足す。SiteSurveyService.findByProjectId も最後に `{id:'asc'}` を足す（2026-11-28 の利用者の判断）。写真の並びは SURVEY_IMAGE_ORDER_BY で、4.4 も同じにする。出力の記録は targetIds=[surveyId, …返した写真ID]、itemCount=写真の枚数で、4.3・4.4 も同じ数え方にする。注釈は findByImageIds でまとめて読む
+- 4.3：get_survey_photos は `SiteSurveyToolDeps.photoRenderer`（必須）を使うので、7 で `createPhotoRenderer({storage})` を組んで渡す。画像の塊と写真の結び付きは並び順だけで示す（説明文に記載）。ID の重なりは refine で拒む。実物の sharp では too_large を起こせないので、6.7 は 2.5 と 4.3 の単体の試験（偽の renderer）で確かめる。9.8 の対象外の登録もこの確かめ方で書く

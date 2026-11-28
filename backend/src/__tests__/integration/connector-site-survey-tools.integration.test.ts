@@ -25,6 +25,7 @@ import { AnnotationService } from '../../services/annotation.service.js';
 import { ExportAuditService } from '../../services/export-audit.service.js';
 import { getSharedProjectScopeService } from '../../services/project-scope.service.js';
 import { getSharedConnectorGuard } from '../../connector/connector-guard.js';
+import { createPhotoRenderer } from '../../connector/photo-renderer.js';
 import { createResultBudget, RESULT_TARGET_CHARS } from '../../connector/result-budget.js';
 import {
   ANNOTATION_FIELD_MAX_CHARS,
@@ -315,6 +316,8 @@ describe('現場調査の一覧と詳細の操作（統合・実 DB）', () => {
       guard: getSharedConnectorGuard(),
       siteSurveyService: new SiteSurveyService({ prisma, auditLogService }),
       annotationService: new AnnotationService({ prisma }),
+      // 一覧と詳細は画像を返さない（写真の操作は connector-survey-photos-tool の試験で確かめる）
+      photoRenderer: createPhotoRenderer({ storage: { get: async () => null } }),
     };
     tools = createSiteSurveyToolDefinitions(deps);
   });
@@ -611,7 +614,11 @@ describe('現場調査の一覧と詳細の操作（統合・実 DB）', () => {
 
     it('一覧と詳細の結果が返した件数と ID で外部アプリつきに記録される', async () => {
       const registered = createSiteSurveyTools(deps);
-      expect(registered.map((t) => t.name)).toEqual(['list_site_surveys', 'get_site_survey']);
+      expect(registered.map((t) => t.name)).toEqual([
+        'list_site_surveys',
+        'get_site_survey',
+        'get_survey_photos',
+      ]);
       expect(registered.every((t) => t.scope === 'read')).toBe(true);
       const [list, detail] = registered;
       const ctx = contextOf(salesId);
