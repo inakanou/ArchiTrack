@@ -8,6 +8,8 @@
  *   検査の誤り → VALIDATION_FAILED。それ以外は投げ直し、共通の手順が INTERNAL にする
  * - アップロード先の ID があれば、使用のサービスで原本を取り出して作成に添え、失敗で上げ済みに戻し、成功で使用済みにする。
  *   戻し・使用済みの失敗は、元の結果と元の例外を失わない（タスク 6.3）
+ * - アップロード先の ID を添えても、画面の規則で拒まれる入力はアップロード先を取り出す前に VALIDATION_FAILED にする
+ *   （タスク 6.4）
  *
  * Requirements: 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8
  */
@@ -563,5 +565,43 @@ describe('register_received_quotation の原本の添付（6.3）', () => {
       expect.objectContaining({ err: consumeError, slotId: SLOT_ID }),
       expect.any(String)
     );
+  });
+});
+
+describe('register_received_quotation の画面の規則で拒まれる入力とアップロード先（6.4）', () => {
+  it('アップロード先の ID を添えても、明細行が画面の規則で拒まれれば VALIDATION_FAILED にし、取り出しも作成もしない', async () => {
+    const slots = slotServiceWith();
+    const create = vi.fn();
+    const { registerReceivedQuotation } = createReceivedQuotationToolDefinitions(
+      depsWith({ create, uploadSlotService: slots })
+    );
+    // 入力のスキーマを通らない値が実行に届いた場合（値引きの行の正の金額は画面の規則で拒まれる）
+    const rejected = {
+      ...input({ uploadSlotId: SLOT_ID }),
+      lineItems: [
+        {
+          name: '値引き',
+          sortOrder: 0,
+          category: 'DISCOUNT' as const,
+          amount: 100,
+          isReference: false,
+        },
+      ],
+    };
+
+    const outcome = await registerReceivedQuotation.execute(rejected, ctx);
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: {
+        code: 'VALIDATION_FAILED',
+        retryable: false,
+        fields: [{ path: 'lineItems.0.amount' }],
+      },
+    });
+    expect(slots.claim).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(slots.release).not.toHaveBeenCalled();
+    expect(slots.consume).not.toHaveBeenCalled();
   });
 });

@@ -265,7 +265,7 @@
   - _Depends: 5.1, 6.2_
   - _Requirements: 10.2, 10.3_
 
-- [ ] 6.4 登録の途中で失敗したときに何も残らないことを確かめる
+- [x] 6.4 登録の途中で失敗したときに何も残らないことを確かめる
   - 検査の失敗・二重登録・保存の失敗の注入のそれぞれで、受領見積書も原本のファイルも残らず、アップロード先が上げ済みに戻ることを確かめる
   - 戻したアップロード先で、入力を直した登録が 1 時間の中なら成功することを確かめる
   - 上のすべてが統合の試験で緑になった状態になる
@@ -413,3 +413,4 @@
 - 6.1：`registerReceivedQuotationInputSchema` は received-quotation-tools.schemas.ts。変換をしないので、6.2 は同じファイルの 6.1 の節の冒頭の一覧の変換（空の文字の null 化・換算の組など）を行う。勧めは、検査を通った各行を画面の lineItemSchema.parse に通して変換を借りること。quantityRowKey などの文字の上限は文字の数（符号位置）で数える（2026-11-28 の利用者の判断。requirements 17・214 を直した）。ID は画面と同じ版 1〜5 の UUID。uploadSlotId は大文字も受けるが、SLOT_ID_PATTERN は小文字だけなので、6.3 で見つからない扱いになる（発行は小文字なので実害は無い）
 - 6.2：register_received_quotation は received-quotation-tools.ts。変換は画面の lineItemsArraySchema・receivedQuotationLedgerFieldsSchema の safeParse を借りる（画面との比べは register-received-quotation.screen-parity.test.ts）。uploadSlotId は今は VALIDATION_FAILED で拒む塊があり、6.3 でこれを claim／release／consume に置き換える。二重登録の統合の試験は create に Buffer を添える包みを使うので、本当の経路は 6.3・6.4 で確かめる。未来の日時はサービスの acceptedAt と比べる
 - 6.3：register_received_quotation は 変換 → claim（purpose は `RECEIVED_QUOTATION_UPLOAD_PURPOSE`）→ create に file を添える → 失敗で release／成功で consume の順。release・consume の失敗は logger.error だけに残し、元の結果を保つ。ReceivedQuotationToolDeps に必須の uploadSlotService を足した。7 では app.ts の受け口の deps の UploadSlotService を引き上げ、同じインスタンス（同じ prisma と保存先）を create_upload_slot・受け口・この操作に渡す
+- 6.4：登録の途中の失敗の網羅は connector-register-received-quotation-failure.integration.test.ts（網羅の表は冒頭の注記）。claim は expiresAt を見ないので、やり直しは後始末の 1 時間まで通る（design どおり）。estimate-request の受領見積書のサービスは、格納先が書いた後に投げると uploaded.filePath が控えられずファイルが残りうる（estimate-request 14.8 の課題として申し送り）
