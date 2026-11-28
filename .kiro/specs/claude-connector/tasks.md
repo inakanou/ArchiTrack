@@ -328,7 +328,7 @@
   - _Boundary: e2e connector-site-surveys_
   - _Requirements: 2.5, 3.3, 4.1, 4.2, 6.1, 6.2, 6.3, 6.4, 6.5, 7.1, 7.2, 7.4, 7.5_
 
-- [ ] 9.5 (P) 似た単価と受領見積書の読み取りの操作を E2E で確かめる
+- [x] 9.5 (P) 似た単価と受領見積書の読み取りの操作を E2E で確かめる
   - 似た単価が見積作成の画面の API と同じ候補を返し、入力の誤りが欄つきで拒まれることを確かめる
   - 受領見積書の一覧と詳細、論理削除されたものが出ないこと、同じ指紋の件数を確かめる
   - 各試験に要件の被覆の印を付け、5 回の繰り返しで再試行なしで緑になる状態になる
@@ -420,3 +420,4 @@
 - 9.2：E2E の手助けは e2e/helpers/connector-mcp.ts（postMcp・mcpListTools・mcpCallTool(Raw)・toolResultJson・putConnectorUpload・createUploadSlotFixture・removeStagedUploadFiles。トークンは oauth-consent-flow の connectViaConsent）。9.3〜9.7 はこれを使う。権限と閲覧範囲の変更は画面の API（ロールの権限の付け外し・PUT /api/projects/:id）で行い、キャッシュはその API が消す。管理者は担当者に指定できない。期限切れのトークンは OAuthStoreRecord の expires_at と本文の exp の両方を過去にする。3.3 の spec の手元の send はまだ手助けにまとめていない
 - 9.3：get_project は estimate_request:read が無ければ counts から receivedQuotations を省く（2026-11-28 の利用者の判断。ConnectorGuard.hasPermission は記録も観測もしない）。詳細画面の件数は GET /api/projects/:id/detail-summary（project:read で読める。related-counts は削除の確認用で project:delete が要る）。監査ログの画面は PERMISSION_CHECK_FAILED で絞れないので、新しい順の 20 件から実行者と対象で行を引く。タスク 8 の画面を見る E2E の前に、試験の環境の frontend を作り直す
 - 9.4：監査ログの画面は connector_original_image_urls の記録に「期限: 900 秒」を出す（frontend の audit-log-actions.ts の定数。backend の ORIGINAL_URL_EXPIRES_IN_SECONDS とのずれは E2E が結果の expiresInSeconds と画面の値を突き合わせて見張る）。ローカルの保存先はファイルごとに <key>.meta.json を書くので、E2E の後片付けは本体と .meta.json を消し、作った調査のディレクトリを rmdir する（annotated-thumbnails は共有なので自分のキーだけ）
+- 9.5：入力の誤りは SDK の `Input validation error: Invalid arguments for tool <名>: <欄>: <理由>` の文で返り、E2E はこれを丸ごと比べる（SDK を上げて文が変わると赤になる）。画面の GET /api/quotations/:id は削除された見積依頼の配下も 200 で返す（estimate-request の欠け。申し送り）ので、その場合だけ画面と比べない。画面の似た単価 API は知らない欄を読み捨てる
