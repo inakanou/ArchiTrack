@@ -46,6 +46,7 @@ import {
   createReceivedQuotationTools,
   type GetReceivedQuotationResult,
   type ListReceivedQuotationsResult,
+  type ReceivedQuotationToolDeps,
 } from '../../connector/tools/received-quotation-tools.js';
 import { seedPermissions, seedRolePermissions, seedRoles } from '../../utils/seed-helpers.js';
 import { deleteAuditLogsWithArchivePermission } from '../../utils/audit-log-archive-permission.js';
@@ -62,6 +63,13 @@ const MANY_LINE_COUNT = 300;
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
 const SHA_SHARED = 'd'.repeat(63) + '1';
 const SHA_ALONE = 'e'.repeat(63) + '2';
+
+/** 一覧と詳細の操作はアップロード先を使わない。呼ばれたら試験を失敗させる */
+function unusedUploadSlotService(): ReceivedQuotationToolDeps['uploadSlotService'] {
+  const unexpected = (): Promise<never> =>
+    Promise.reject(new Error('読み取りの操作がアップロード先の使用のサービスを呼んだ'));
+  return { claim: unexpected, release: unexpected, consume: unexpected };
+}
 
 function contextOf(userId: string): ConnectorCallContext {
   return {
@@ -370,6 +378,7 @@ describe('受領見積書の一覧と詳細の操作（統合・実 DB）', () =
     tools = createReceivedQuotationToolDefinitions({
       guard: getSharedConnectorGuard(),
       receivedQuotationService: service,
+      uploadSlotService: unusedUploadSlotService(),
     });
   });
 
@@ -662,6 +671,7 @@ describe('受領見積書の一覧と詳細の操作（統合・実 DB）', () =
       const registered = createReceivedQuotationTools({
         guard: getSharedConnectorGuard(),
         receivedQuotationService: service,
+        uploadSlotService: unusedUploadSlotService(),
       });
       // 3 つ目は登録の書き込みの操作（タスク 6.2）
       expect(registered.map((t) => [t.name, t.scope])).toEqual([
@@ -716,6 +726,7 @@ describe('受領見積書の一覧と詳細の操作（統合・実 DB）', () =
       const [list, detail] = createReceivedQuotationTools({
         guard: getSharedConnectorGuard(),
         receivedQuotationService: service,
+        uploadSlotService: unusedUploadSlotService(),
       });
       const ctx = contextOf(memberId);
 

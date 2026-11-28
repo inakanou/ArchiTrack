@@ -159,6 +159,8 @@ function depsWith(overrides: {
       countSharedOriginals: overrides.countSharedOriginals ?? vi.fn().mockResolvedValue(0),
       create: overrides.create ?? vi.fn(),
     },
+    // 一覧と詳細はアップロード先を使わない
+    uploadSlotService: { claim: vi.fn(), release: vi.fn(), consume: vi.fn() },
   };
 }
 

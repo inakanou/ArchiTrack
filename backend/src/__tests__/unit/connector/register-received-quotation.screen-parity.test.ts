@@ -109,6 +109,8 @@ async function connectorCreateInput(
       countSharedOriginals: vi.fn(),
       create,
     },
+    // 画面との比べは原本なしの登録だけを使う
+    uploadSlotService: { claim: vi.fn(), release: vi.fn(), consume: vi.fn() },
   });
   const outcome = await registerReceivedQuotation.execute(
     registerReceivedQuotationInputSchema.parse({ projectId: PROJECT_ID, ...raw }),

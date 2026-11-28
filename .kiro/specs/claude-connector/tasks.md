@@ -259,7 +259,7 @@
   - _Depends: 1.5, 2.1, 2.6, 6.1, estimate-request 127.1_
   - _Requirements: 3.2, 10.1, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11_
 
-- [ ] 6.3 登録にアップロード先の原本を添える
+- [x] 6.3 登録にアップロード先の原本を添える
   - アップロード先の識別子があれば、使用のサービスで原本を取り出して添える。登録の失敗でアップロード先を戻し、成功で使用済みにする
   - 別の案件・別の用途・まだ上げていない・使用済みのアップロード先を指定した登録が拒まれ、原本が添えられた登録の指紋がアップロードの応答の SHA-256 と一致することを統合の試験で確かめた状態になる
   - _Depends: 5.1, 6.2_
@@ -412,3 +412,4 @@
 - 5.5：後始末は upload-slot.service.ts の `purgeExpiredUploadSlots`（UploadSlotService.purgeExpired）と upload-cleanup.job.ts（`connector-upload-cleanup`、毎時 40 分）。消す前に条件つきで FAILED にしてから消す（claim・受け取りの完了との競合を防ぐ）。保存先が無ければ実行のはじめに投げる（Bull の再試行の後に Sentry）。1 行ずつファイルを消せなければ行を残して成功を返す。統合の試験は表の全体が対象なので 2020 年の時刻で行を作る
 - 6.1：`registerReceivedQuotationInputSchema` は received-quotation-tools.schemas.ts。変換をしないので、6.2 は同じファイルの 6.1 の節の冒頭の一覧の変換（空の文字の null 化・換算の組など）を行う。勧めは、検査を通った各行を画面の lineItemSchema.parse に通して変換を借りること。quantityRowKey などの文字の上限は文字の数（符号位置）で数える（2026-11-28 の利用者の判断。requirements 17・214 を直した）。ID は画面と同じ版 1〜5 の UUID。uploadSlotId は大文字も受けるが、SLOT_ID_PATTERN は小文字だけなので、6.3 で見つからない扱いになる（発行は小文字なので実害は無い）
 - 6.2：register_received_quotation は received-quotation-tools.ts。変換は画面の lineItemsArraySchema・receivedQuotationLedgerFieldsSchema の safeParse を借りる（画面との比べは register-received-quotation.screen-parity.test.ts）。uploadSlotId は今は VALIDATION_FAILED で拒む塊があり、6.3 でこれを claim／release／consume に置き換える。二重登録の統合の試験は create に Buffer を添える包みを使うので、本当の経路は 6.3・6.4 で確かめる。未来の日時はサービスの acceptedAt と比べる
+- 6.3：register_received_quotation は 変換 → claim（purpose は `RECEIVED_QUOTATION_UPLOAD_PURPOSE`）→ create に file を添える → 失敗で release／成功で consume の順。release・consume の失敗は logger.error だけに残し、元の結果を保つ。ReceivedQuotationToolDeps に必須の uploadSlotService を足した。7 では app.ts の受け口の deps の UploadSlotService を引き上げ、同じインスタンス（同じ prisma と保存先）を create_upload_slot・受け口・この操作に渡す

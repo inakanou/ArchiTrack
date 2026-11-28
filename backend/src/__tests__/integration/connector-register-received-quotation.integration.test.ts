@@ -1,5 +1,5 @@
 /**
- * @fileoverview 受領見積書の登録の操作の統合検証（claude-connector タスク 6.2）
+ * @fileoverview 受領見積書の登録の操作の統合検証（claude-connector タスク 6.2・6.3）
  *
  * テスト用の実データベースで、操作の実行（`execute`）を呼び出しの文脈で直に呼んで確かめる。
  * /mcp の操作の表への登録と /mcp を通した確かめは結合のタスク（7）が持つ。
@@ -12,14 +12,21 @@
  * - 数量×単価と合わない金額と、正・負・0 の端数調整をそのまま保存する（10.10, 10.11）
  * - 作成の監査ログに出所と外部アプリが残る（3.2）
  *
- * 原本の添付（アップロード先。タスク 6.3）はまだ無いので、二重登録と指紋の確かめは、サービスの作成に原本を
- * 添えて渡す包み（6.3 が行う添付の代わり）を通して、実のサービスが投げる誤りと実の DB の行で確かめる。
+ * - 原本の添付（タスク 6.3）：発行（issue）→ 受け取り（beginReceive・completeReceive）→ 登録の本当の経路で、
+ *   原本を添えた登録の指紋がアップロードの応答の SHA-256 と一致し、アップロード先が使用済みになる（10.2）
+ * - 別の案件・別の用途・まだ上げていない・使用済みのアップロード先を指定した登録は UPLOAD_SLOT_UNAVAILABLE で拒まれ、
+ *   何も保存されない（10.3）
+ * - 本当の経路で同じ原本を 2 度登録すると DUPLICATE_ORIGINAL になり、アップロード先が上げ済みに戻る（10.7）
+ *   （途中の失敗で何も残らないことの網羅はタスク 6.4 が持つ）
  *
- * Requirements: 3.2, 10.1, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11
+ * 6.2 の二重登録と指紋の確かめは、サービスの作成に原本を添えて渡す包みを通して、実のサービスが投げる誤りと
+ * 実の DB の行で確かめる（本当の経路は上の 6.3 の確かめが持つ）。
+ *
+ * Requirements: 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -33,6 +40,11 @@ import { ExportAuditService } from '../../services/export-audit.service.js';
 import { getSharedProjectScopeService } from '../../services/project-scope.service.js';
 import { LocalStorageProvider } from '../../storage/local-storage.provider.js';
 import { getSharedConnectorGuard } from '../../connector/connector-guard.js';
+import {
+  UploadSlotService,
+  stagingKeyOf,
+  type UploadPurpose,
+} from '../../connector/upload/upload-slot.service.js';
 import { createResultBudget } from '../../connector/result-budget.js';
 import type {
   ConnectorCallContext,
@@ -58,7 +70,9 @@ const MEMBER_ROLE = `${MARK}-member`;
 const NO_PERMISSION_ROLE = `${MARK}-none`;
 const CLIENT_ID = `${MARK}-client`;
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
-const UPLOAD_SLOT_ID = '33333333-3333-4333-8333-333333333333';
+const PURPOSE: UploadPurpose = 'received_quotation_original';
+const PDF = 'application/pdf';
+const PUBLIC_ORIGIN = 'https://architrack.example.test';
 
 function contextOf(userId: string): ConnectorCallContext {
   return {
@@ -114,6 +128,8 @@ describe('受領見積書の登録の操作（統合・実 DB）', () => {
   let prisma: PrismaClient;
   let storageRoot: string;
   let service: ReceivedQuotationService;
+  let storageProvider: LocalStorageProvider;
+  let uploadSlotService: UploadSlotService;
   let tools: ReturnType<typeof createReceivedQuotationToolDefinitions>;
   let memberId: string;
   let noPermissionId: string;
@@ -154,6 +170,7 @@ describe('受領見積書の登録の操作（統合・実 DB）', () => {
         { targetId: { in: quotationIds } },
       ],
     });
+    await prisma.connectorUploadSlot.deleteMany({ where: { clientId: CLIENT_ID } });
     // 明細行は受領見積書の削除に連なって消える
     await prisma.receivedQuotation.deleteMany({ where: { projectId: { in: projectIds } } });
     await prisma.estimateRequest.deleteMany({ where: { projectId: { in: projectIds } } });
@@ -275,16 +292,23 @@ describe('受領見積書の登録の操作（統合・実 DB）', () => {
     ).id;
 
     storageRoot = await mkdtemp(join(tmpdir(), 'cc62-rq-register-'));
-    const storageProvider = new LocalStorageProvider({ basePath: storageRoot });
+    storageProvider = new LocalStorageProvider({ basePath: storageRoot });
     await storageProvider.initialize();
     service = new ReceivedQuotationService({
       prisma,
       storageProvider,
       auditLogService: new AuditLogService({ prisma }),
     });
+    uploadSlotService = new UploadSlotService({
+      prisma,
+      storage: storageProvider,
+      auditLogService: new AuditLogService({ prisma }),
+      publicOrigin: PUBLIC_ORIGIN,
+    });
     tools = createReceivedQuotationToolDefinitions({
       guard: getSharedConnectorGuard(),
       receivedQuotationService: service,
+      uploadSlotService,
     });
   });
 
@@ -600,6 +624,7 @@ describe('受領見積書の登録の操作（統合・実 DB）', () => {
       const [, , register] = createReceivedQuotationTools({
         guard: getSharedConnectorGuard(),
         receivedQuotationService: service,
+        uploadSlotService,
       });
       const result = await register!.run(
         { ...baseInput(), readingConfirmation: {} },
@@ -618,18 +643,215 @@ describe('受領見積書の登録の操作（統合・実 DB）', () => {
     });
   });
 
-  describe('原本の添付（6.3）の前の扱い', () => {
-    it('アップロード先の ID を渡した登録は VALIDATION_FAILED にし、何も保存しない', async () => {
+  describe('アップロード先の原本の添付（10.2, 10.3, 10.7。タスク 6.3）', () => {
+    /** 受け取りの応答（受け口が返す {slotId, sha256, size} と同じ値） */
+    interface UploadResponse {
+      readonly slotId: string;
+      readonly sha256: string;
+      readonly size: number;
+    }
+
+    function pdfBody(label: string): Buffer {
+      return Buffer.from(`%PDF-1.4 ${MARK} ${label} ${randomUUID()}`);
+    }
+
+    /** 発行（5.1 の issue）だけを行い、まだ上げていないアップロード先を作る */
+    async function issueSlot(projectId: string): Promise<{ slotId: string; token: string }> {
+      const issued = await uploadSlotService.issue(contextOf(memberId), {
+        projectId,
+        purpose: PURPOSE,
+        fileName: '見積書.pdf',
+        contentType: PDF,
+      });
+      if (!issued.ok) {
+        throw new Error(`発行が失敗した: ${issued.error.code}`);
+      }
+      return { slotId: issued.value.slotId, token: issued.value.token };
+    }
+
+    /** 発行 → 受け取り（受け口が呼ぶ beginReceive と completeReceive）の本当の経路で原本を上げる */
+    async function uploadOriginal(projectId: string, body: Buffer): Promise<UploadResponse> {
+      const { slotId, token } = await issueSlot(projectId);
+      const begun = await uploadSlotService.beginReceive({
+        slotId,
+        token,
+        contentType: PDF,
+        contentLength: body.length,
+      });
+      if (!begun.ok) {
+        throw new Error(`受け取りの開始が失敗した: ${begun.status}`);
+      }
+      const received = await uploadSlotService.completeReceive(slotId, body, body.length);
+      if (!received.ok) {
+        throw new Error(`受け取りが失敗した: ${received.status}`);
+      }
+      return { slotId: received.slotId, sha256: received.sha256, size: received.size };
+    }
+
+    async function slotOf(slotId: string) {
+      return prisma.connectorUploadSlot.findUniqueOrThrow({ where: { id: slotId } });
+    }
+
+    /** 拒まれた登録の後に、アップロード先の状態と仮置きのファイルが変わっていないことを確かめる */
+    async function expectRejected(
+      input: RegisterReceivedQuotationInput,
+      slotId: string,
+      expectedStatus: 'ISSUED' | 'UPLOADED' | 'CONSUMED'
+    ): Promise<void> {
       const before = await countQuotations();
+      const slotBefore = await slotOf(slotId);
       const outcome = expectError(
+        await tools.registerReceivedQuotation.execute(input, contextOf(memberId))
+      );
+      expect(outcome.error).toMatchObject({ code: 'UPLOAD_SLOT_UNAVAILABLE', retryable: false });
+      expect(await countQuotations()).toBe(before);
+      const slotAfter = await slotOf(slotId);
+      expect(slotAfter.status).toBe(expectedStatus);
+      expect(slotAfter.claimedAt).toEqual(slotBefore.claimedAt);
+      expect(slotAfter.consumedAt).toEqual(slotBefore.consumedAt);
+    }
+
+    it('原本を添えた登録の指紋はアップロードの応答の SHA-256 と一致し、アップロード先は使用済みになって仮置きが消える', async () => {
+      const body = pdfBody('指紋');
+      const uploaded = await uploadOriginal(alphaId, body);
+      // 応答の SHA-256 は上げた中身の SHA-256（16 進の小文字 64 字）
+      expect(uploaded.sha256).toBe(createHash('sha256').update(body).digest('hex'));
+      expect(uploaded.size).toBe(body.length);
+
+      const registered = expectOk(
         await tools.registerReceivedQuotation.execute(
-          baseInput({ uploadSlotId: UPLOAD_SLOT_ID }),
+          baseInput({
+            name: `${MARK}-原本の添付`,
+            quoteDiscriminator: '指紋',
+            uploadSlotId: uploaded.slotId,
+          }),
           contextOf(memberId)
         )
       );
-      expect(outcome.error.code).toBe('VALIDATION_FAILED');
-      expect(outcome.error.fields?.map((f) => f.path)).toEqual(['uploadSlotId']);
+      expect(registered.data.fileSha256).toBe(uploaded.sha256);
+
+      const row = await prisma.receivedQuotation.findUniqueOrThrow({
+        where: { id: registered.data.receivedQuotationId },
+      });
+      expect(row).toMatchObject({
+        projectId: alphaId,
+        fileSha256: uploaded.sha256,
+        fileName: '見積書.pdf',
+        fileMimeType: PDF,
+        fileSize: body.length,
+      });
+      // 原本は受領見積書の格納先に、上げた中身のまま保存される
+      expect(row.filePath).not.toBeNull();
+      const stored = await storageProvider.get(row.filePath!);
+      expect(stored?.equals(body)).toBe(true);
+
+      const slot = await slotOf(uploaded.slotId);
+      expect(slot.status).toBe('CONSUMED');
+      expect(slot.consumedAt).not.toBeNull();
+      expect(await storageProvider.get(stagingKeyOf(uploaded.slotId))).toBeNull();
+    });
+
+    it('使用済みのアップロード先を指定した登録は拒まれ、何も保存しない', async () => {
+      const uploaded = await uploadOriginal(alphaId, pdfBody('使用済み'));
+      expectOk(
+        await tools.registerReceivedQuotation.execute(
+          baseInput({
+            name: `${MARK}-使用済み-1`,
+            quoteDiscriminator: '使用済み-1',
+            uploadSlotId: uploaded.slotId,
+          }),
+          contextOf(memberId)
+        )
+      );
+      expect((await slotOf(uploaded.slotId)).status).toBe('CONSUMED');
+
+      // 見積の区別を変えても（二重登録にならない入力でも）、使用済みのアップロード先は使えない
+      await expectRejected(
+        baseInput({
+          name: `${MARK}-使用済み-2`,
+          quoteDiscriminator: '使用済み-2',
+          uploadSlotId: uploaded.slotId,
+        }),
+        uploaded.slotId,
+        'CONSUMED'
+      );
+    });
+
+    it('別の案件で発行したアップロード先を指定した登録は拒まれ、何も保存せず、アップロード先も上げ済みのまま残る', async () => {
+      const uploaded = await uploadOriginal(betaId, pdfBody('別の案件'));
+      await expectRejected(
+        baseInput({ name: `${MARK}-別の案件`, uploadSlotId: uploaded.slotId }),
+        uploaded.slotId,
+        'UPLOADED'
+      );
+      expect(await storageProvider.get(stagingKeyOf(uploaded.slotId))).not.toBeNull();
+    });
+
+    it('別の用途で発行したアップロード先を指定した登録は拒まれ、何も保存しない', async () => {
+      const uploaded = await uploadOriginal(alphaId, pdfBody('別の用途'));
+      // 発行の入口は受領見積書の原本の用途しか受けないので、行の用途を直に別の値にする
+      await prisma.connectorUploadSlot.update({
+        where: { id: uploaded.slotId },
+        data: { purpose: 'site_survey_photo' },
+      });
+      await expectRejected(
+        baseInput({ name: `${MARK}-別の用途`, uploadSlotId: uploaded.slotId }),
+        uploaded.slotId,
+        'UPLOADED'
+      );
+    });
+
+    it('まだ上げていないアップロード先を指定した登録は拒まれ、何も保存しない', async () => {
+      const { slotId } = await issueSlot(alphaId);
+      await expectRejected(
+        baseInput({ name: `${MARK}-未アップロード`, uploadSlotId: slotId }),
+        slotId,
+        'ISSUED'
+      );
+    });
+
+    it('本当の経路で同じ原本を 2 度登録すると、2 度目は DUPLICATE_ORIGINAL になり、そのアップロード先は上げ済みに戻る', async () => {
+      const body = pdfBody('二重');
+      const first = await uploadOriginal(alphaId, body);
+      const second = await uploadOriginal(alphaId, Buffer.from(body));
+      expect(second.sha256).toBe(first.sha256);
+
+      const registered = expectOk(
+        await tools.registerReceivedQuotation.execute(
+          baseInput({
+            name: `${MARK}-二重-1`,
+            quoteDiscriminator: '二重',
+            uploadSlotId: first.slotId,
+          }),
+          contextOf(memberId)
+        )
+      );
+      expect(registered.data.fileSha256).toBe(first.sha256);
+
+      const before = await countQuotations();
+      const duplicate = expectError(
+        await tools.registerReceivedQuotation.execute(
+          baseInput({
+            name: `${MARK}-二重-2`,
+            quoteDiscriminator: '二重',
+            uploadSlotId: second.slotId,
+          }),
+          contextOf(memberId)
+        )
+      );
+      expect(duplicate.error).toMatchObject({
+        code: 'DUPLICATE_ORIGINAL',
+        retryable: false,
+        existingId: registered.data.receivedQuotationId,
+      });
       expect(await countQuotations()).toBe(before);
+
+      const slot = await slotOf(second.slotId);
+      expect(slot.status).toBe('UPLOADED');
+      expect(slot.claimedAt).toBeNull();
+      expect(slot.consumedAt).toBeNull();
+      // 戻したアップロード先の仮置きは残る（入力を直して使い直せる）
+      expect(await storageProvider.get(stagingKeyOf(second.slotId))).not.toBeNull();
     });
   });
 
@@ -660,6 +882,7 @@ describe('受領見積書の登録の操作（統合・実 DB）', () => {
       const register = createReceivedQuotationToolDefinitions({
         guard: getSharedConnectorGuard(),
         receivedQuotationService: withOriginal,
+        uploadSlotService,
       }).registerReceivedQuotation;
       const ctx = contextOf(memberId);
 
@@ -707,6 +930,7 @@ describe('受領見積書の登録の操作（統合・実 DB）', () => {
       const registered = createReceivedQuotationTools({
         guard: getSharedConnectorGuard(),
         receivedQuotationService: service,
+        uploadSlotService,
       });
       expect(registered.map((t) => [t.name, t.scope])).toEqual([
         ['list_received_quotations', 'read'],

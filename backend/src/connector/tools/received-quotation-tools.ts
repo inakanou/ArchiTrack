@@ -20,7 +20,7 @@
  * - 出力の記録は、実際に返した ID と件数で返す（3.1）
  *   - 一覧：返した受領見積書の ID と件数
  *   - 詳細：受領見積書の ID とその回に返した明細行の ID、件数は返した明細行の行数
- * - register_received_quotation（タスク 6.2）：明細行だけの受領見積書を登録する（原本の添付は 6.3）
+ * - register_received_quotation（タスク 6.2・6.3）：受領見積書を登録し、アップロード先があればその原本を添える
  *   - 文脈は、見積依頼があれば見積依頼（ConnectorGuard が見積依頼の案件と指定の案件を照合する）、無ければ案件（10.1）
  *   - 読取の確認は、`readingConfirmation` があれば確認済み・経路 ArchiBench・確認の日時は送られた値・確認者は接続した
  *     利用者、無ければ未確認にする（10.4, 10.5）。日時の欠けと受け付けた時刻より後の日時はサービスが拒む（10.6）
@@ -32,11 +32,20 @@
  *   - サービスの誤りは、二重登録を既存の ID つきの DUPLICATE_ORIGINAL に（10.7）、見積依頼と案件の不在を NOT_FOUND に、
  *     検査の誤りを VALIDATION_FAILED に替える。それ以外は投げ直し、共通の手順が INTERNAL にする
  *   - 成功で識別子・原本の指紋・読取の確認と経路・同じ指紋の件数を返す（10.8）。書き込みなので出力の記録は無い
- *   - `uploadSlotId` は原本の添付（6.3）まで受けず、何も保存せずに VALIDATION_FAILED にする
+ *   - 原本の添付（タスク 6.3。10.2, 10.3）：入力の変換の後に、`uploadSlotId` があれば `UploadSlotService.claim` で
+ *     持ち主・指定の案件・用途 `received_quotation_original`・上げ済みの条件でアップロード先を使用中にして原本を取り出し、
+ *     作成の `file` に添える。条件に合わなければ（別の案件・別の用途・まだ上げていない・使用済みなど）作成を呼ばずに
+ *     claim の UPLOAD_SLOT_UNAVAILABLE を返す
+ *     - 作成が失敗したら `release` で上げ済みに戻し（同じアップロード先で入力を直してやり直せる）、成功したら `consume` で
+ *       使用済みにする（`consume` は claim が成功したときだけ呼ぶ）
+ *     - `release` が投げても、元の結果（替えた誤り）か元の例外を返す。`consume` が投げても、保存した登録の成功を返す。
+ *       どちらも失敗を記録する（使用中のまま残った行は 1 回限りのまま、後始末の定期処理が消す）
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 3.2, 10.1, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11, 11.1, 11.2, 11.3, 11.4
- * Design: ReceivedQuotationTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、ExportAudit、ToolErrors
+ * Requirements: 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11, 11.1, 11.2, 11.3,
+ *   11.4
+ * Design: ReceivedQuotationTools（Connector / Tools）、UploadSlotService、ResultBudget（ページ送りと詰め方）、
+ *   ExportAudit、ToolErrors
  */
 
 import { ZodError } from 'zod';
@@ -49,12 +58,15 @@ import {
 } from '../../schemas/received-quotation.schema.js';
 import type {
   CreateReceivedQuotationInput,
+  FileInfo,
   LineItemInfo,
   LineItemInput,
   QuotationContext,
   ReceivedQuotationInfo,
   ReceivedQuotationService,
+  SaveResult,
 } from '../../services/received-quotation.service.js';
+import logger from '../../utils/logger.js';
 import { CONNECTOR_TOOL_PERMISSIONS, type ConnectorGuard } from '../connector-guard.js';
 import type {
   ConnectorCallContext,
@@ -70,6 +82,7 @@ import {
 } from '../result-budget.js';
 import { defineTool } from '../run-tool.js';
 import { createToolError, fromServiceError } from '../tool-errors.js';
+import type { UploadPurpose, UploadSlotService } from '../upload/upload-slot.service.js';
 import {
   getReceivedQuotationInputSchema,
   listReceivedQuotationsInputSchema,
@@ -98,9 +111,8 @@ const WRITE_ANNOTATIONS: ToolAnnotations = {
   openWorldHint: false,
 };
 
-/** 原本の添付（タスク 6.3）の前に、アップロード先の ID を受けないときの理由 */
-const UPLOAD_SLOT_NOT_SUPPORTED_REASON =
-  '原本の添付（uploadSlotId）はまだ使えません。uploadSlotId を省き、明細行（lineItems）だけで登録してください';
+/** 受領見積書の原本のアップロード先の用途（create_upload_slot の発行の用途と同じ値） */
+export const RECEIVED_QUOTATION_UPLOAD_PURPOSE: UploadPurpose = 'received_quotation_original';
 
 export interface ReceivedQuotationToolDeps {
   readonly guard: ConnectorGuard;
@@ -108,6 +120,8 @@ export interface ReceivedQuotationToolDeps {
     ReceivedQuotationService,
     'findByProjectId' | 'findById' | 'countSharedOriginals' | 'create'
   >;
+  /** 登録に原本を添えるときのアップロード先の使用（取り出し・戻し・使用済み） */
+  readonly uploadSlotService: Pick<UploadSlotService, 'claim' | 'release' | 'consume'>;
 }
 
 /** 一覧の 1 件（詳細の 1 回目の受領見積書の欄も同じ形） */
@@ -314,6 +328,15 @@ function fromRegisterError(error: unknown): ToolOutcome<never> | null {
   return validation !== null ? { ok: false, error: validation } : null;
 }
 
+/** 登録のサービスの誤りを替えて返す。替えられない誤りは投げ直す（共通の手順が INTERNAL にする） */
+function convertRegisterErrorOrThrow(error: unknown): ToolOutcome<never> {
+  const converted = fromRegisterError(error);
+  if (converted !== null) {
+    return converted;
+  }
+  throw error;
+}
+
 /** 受領見積書の一覧と詳細の操作の定義を作る（execute を直に呼ぶ試験と、表への登録の両方に使う） */
 export function createReceivedQuotationToolDefinitions(
   deps: ReceivedQuotationToolDeps
@@ -488,6 +511,33 @@ export function createReceivedQuotationToolDefinitions(
     },
   };
 
+  /**
+   * 登録の失敗の後に、使用中のアップロード先を上げ済みに戻す。戻しが投げても登録の失敗の結果を変えない
+   * （記録して続ける。使用中のまま残った行は後始末の定期処理が消す）
+   */
+  async function releaseKeepingOriginalOutcome(slotId: string): Promise<void> {
+    try {
+      await deps.uploadSlotService.release(slotId);
+    } catch (err) {
+      logger.error(
+        { err, slotId },
+        'Failed to release connector upload slot after registration failure'
+      );
+    }
+  }
+
+  /**
+   * 登録の成功の後に、アップロード先を使用済みにする。投げても保存した登録の成功を返す
+   * （使用中のまま残った行は 1 回限りのまま、後始末の定期処理が消す）
+   */
+  async function consumeKeepingSavedResult(slotId: string): Promise<void> {
+    try {
+      await deps.uploadSlotService.consume(slotId);
+    } catch (err) {
+      logger.error({ err, slotId }, 'Failed to consume connector upload slot after registration');
+    }
+  }
+
   const registerReceivedQuotation: ToolDefinition<
     RegisterReceivedQuotationInput,
     RegisterReceivedQuotationResult
@@ -495,7 +545,7 @@ export function createReceivedQuotationToolDefinitions(
     name: REGISTER_RECEIVED_QUOTATION_TOOL_NAME,
     title: '受領見積書の登録',
     description:
-      '業者の見積を受領見積書として案件（estimateRequestId を渡せばその見積依頼の配下）に登録する。欄と検査は画面の登録と同じ。明細行の金額・数量表の行のキー（quantityRowKey）は送った値のまま保存する。利用者が読み取りの結果を確かめたときだけ readingConfirmation.confirmedAt に確かめた日時を渡し、確認済み（経路 ArchiBench）にする。省くと未確認。同じ案件に同じ原本・同じ見積の区別があれば DUPLICATE_ORIGINAL と existingId を返す。結果は receivedQuotationId・fileSha256・readingStatus・readingConfirmationRoute・sharedOriginalCount（範囲：書き込み）',
+      '業者の見積を受領見積書として案件（estimateRequestId を渡せばその見積依頼の配下）に登録する。欄と検査は画面の登録と同じ。原本を添えるときは、create_upload_slot で発行したアップロード先にファイルを上げ、その slotId を uploadSlotId に渡す（同じ案件で発行し、上げ済みでまだ登録に使っていないものだけ。使えなければ UPLOAD_SLOT_UNAVAILABLE で何も保存しない。登録が失敗したときは同じ uploadSlotId で入力を直してやり直せる）。明細行の金額・数量表の行のキー（quantityRowKey）は送った値のまま保存する。利用者が読み取りの結果を確かめたときだけ readingConfirmation.confirmedAt に確かめた日時を渡し、確認済み（経路 ArchiBench）にする。省くと未確認。同じ案件に同じ原本・同じ見積の区別があれば DUPLICATE_ORIGINAL と existingId を返す。結果は receivedQuotationId・fileSha256・readingStatus・readingConfirmationRoute・sharedOriginalCount（範囲：書き込み）',
     scope: 'write',
     inputSchema: registerReceivedQuotationInputSchema,
     annotations: WRITE_ANNOTATIONS,
@@ -521,48 +571,66 @@ export function createReceivedQuotationToolDefinitions(
         return { ok: false, error: decision.error };
       }
 
-      // 原本の添付（タスク 6.3）までは、アップロード先を受けずに何も保存しない
-      if (input.uploadSlotId !== undefined) {
-        return {
-          ok: false,
-          error: createToolError('VALIDATION_FAILED', {
-            fields: [{ path: 'uploadSlotId', reason: UPLOAD_SLOT_NOT_SUPPORTED_REASON }],
-          }),
-        };
-      }
-
       const context: QuotationContext =
         input.estimateRequestId !== undefined
           ? { kind: 'estimateRequest', estimateRequestId: input.estimateRequestId }
           : { kind: 'project', projectId: input.projectId };
 
+      // 変換の誤りはアップロード先を使用中にする前に返す（戻しを要らなくする）
+      let createInput: CreateReceivedQuotationInput;
       try {
-        const createInput = toCreateInput(input, ctx.principal.clientId);
+        createInput = toCreateInput(input, ctx.principal.clientId);
+      } catch (error) {
+        return convertRegisterErrorOrThrow(error);
+      }
+
+      // 原本：持ち主・指定の案件・用途・上げ済みの条件で 1 回に限って取り出す（10.2, 10.3）
+      const slotId = input.uploadSlotId;
+      let file: FileInfo | undefined;
+      if (slotId !== undefined) {
+        const claimed = await deps.uploadSlotService.claim(ctx, {
+          slotId,
+          projectId: input.projectId,
+          purpose: RECEIVED_QUOTATION_UPLOAD_PURPOSE,
+        });
+        if (!claimed.ok) {
+          return { ok: false, error: claimed.error };
+        }
+        file = claimed.value;
+      }
+
+      let saved: SaveResult;
+      try {
         // 確認者と監査ログの実行者は接続した利用者（10.4, 3.2）
-        const { quotation, sharedOriginalCount } = await deps.receivedQuotationService.create(
+        saved = await deps.receivedQuotationService.create(
           context,
-          createInput,
+          file !== undefined ? { ...createInput, file } : createInput,
           ctx.principal.userId
         );
-        return {
-          ok: true,
-          data: {
-            receivedQuotationId: quotation.id,
-            fileSha256: quotation.fileSha256,
-            readingStatus: quotation.readingStatus,
-            readingConfirmationRoute: quotation.readingConfirmationRoute,
-            sharedOriginalCount,
-          },
-          // 書き込みの操作は出力の記録を持たない（作成の監査ログはサービスが残す）
-          export: null,
-        };
       } catch (error) {
-        const converted = fromRegisterError(error);
-        if (converted !== null) {
-          return converted;
+        if (slotId !== undefined) {
+          await releaseKeepingOriginalOutcome(slotId);
         }
-        throw error;
+        return convertRegisterErrorOrThrow(error);
       }
+
+      if (slotId !== undefined) {
+        await consumeKeepingSavedResult(slotId);
+      }
+
+      const { quotation, sharedOriginalCount } = saved;
+      return {
+        ok: true,
+        data: {
+          receivedQuotationId: quotation.id,
+          fileSha256: quotation.fileSha256,
+          readingStatus: quotation.readingStatus,
+          readingConfirmationRoute: quotation.readingConfirmationRoute,
+          sharedOriginalCount,
+        },
+        // 書き込みの操作は出力の記録を持たない（作成の監査ログはサービスが残す）
+        export: null,
+      };
     },
   };
 
