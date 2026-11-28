@@ -149,6 +149,7 @@ function depsWith(overrides: {
   findByProjectId?: ReceivedQuotationToolDeps['receivedQuotationService']['findByProjectId'];
   findById?: ReceivedQuotationToolDeps['receivedQuotationService']['findById'];
   countSharedOriginals?: ReceivedQuotationToolDeps['receivedQuotationService']['countSharedOriginals'];
+  create?: ReceivedQuotationToolDeps['receivedQuotationService']['create'];
 }): ReceivedQuotationToolDeps {
   return {
     guard: overrides.guard ?? allowingGuard(),
@@ -156,6 +157,7 @@ function depsWith(overrides: {
       findByProjectId: overrides.findByProjectId ?? vi.fn().mockResolvedValue([]),
       findById: overrides.findById ?? vi.fn(),
       countSharedOriginals: overrides.countSharedOriginals ?? vi.fn().mockResolvedValue(0),
+      create: overrides.create ?? vi.fn(),
     },
   };
 }
@@ -366,12 +368,12 @@ describe('get_received_quotation', () => {
 });
 
 describe('操作の名前と範囲', () => {
-  it('一覧と詳細の 2 つの読み取りの操作を、この順に返す', () => {
+  it('一覧と詳細の読み取りの操作と、登録の書き込みの操作を、この順に返す', () => {
     const tools = createReceivedQuotationTools(depsWith({}));
-    expect(tools.map((t) => t.name)).toEqual([
-      'list_received_quotations',
-      'get_received_quotation',
+    expect(tools.map((t) => [t.name, t.scope])).toEqual([
+      ['list_received_quotations', 'read'],
+      ['get_received_quotation', 'read'],
+      ['register_received_quotation', 'write'],
     ]);
-    expect(tools.every((t) => t.scope === 'read')).toBe(true);
   });
 });

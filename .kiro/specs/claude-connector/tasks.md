@@ -251,7 +251,7 @@
   - _Depends: 4.6_
   - _Requirements: 10.1, 10.9_
 
-- [ ] 6.2 受領見積書の登録の実行（文脈・読取の確認・保存）を作る
+- [x] 6.2 受領見積書の登録の実行（文脈・読取の確認・保存）を作る
   - 見積依頼の有無で登録の文脈を決める（見積依頼の案件の照合を含む）
   - 確認済みと日時が添えられれば、経路 ArchiBench で確認済みにし、無ければ未確認にする。日時の欠けと未来の日時を拒む
   - 二重登録を既存の識別子つきのエラーに替え、成功で識別子・指紋・読取の確認と経路・同じ指紋の件数を返す
@@ -411,3 +411,4 @@
 - 5.4：frontend/nginx.conf に `location ~ "^/connector-uploads/[0-9a-f-]{36}$"`（proxy_request_buffering off・11m・JSON の 413）を足した。受け口の早い拒否は `discardUnreadBody`（11MB・5 秒何も来ない・全体 30 秒で destroy。nginx の lingering の既定に合わせた）で読み捨ててから返す。socket.setTimeout(0) は呼ばない（keep-alive の待ちの上限が消えるため）。body-parser の誤りは req.complete で close と読み捨てを分ける。E2E の afterAll は docker exec で仮置きのファイルを消す（docker ps --filter publish=<API のポート>）
 - 5.5：後始末は upload-slot.service.ts の `purgeExpiredUploadSlots`（UploadSlotService.purgeExpired）と upload-cleanup.job.ts（`connector-upload-cleanup`、毎時 40 分）。消す前に条件つきで FAILED にしてから消す（claim・受け取りの完了との競合を防ぐ）。保存先が無ければ実行のはじめに投げる（Bull の再試行の後に Sentry）。1 行ずつファイルを消せなければ行を残して成功を返す。統合の試験は表の全体が対象なので 2020 年の時刻で行を作る
 - 6.1：`registerReceivedQuotationInputSchema` は received-quotation-tools.schemas.ts。変換をしないので、6.2 は同じファイルの 6.1 の節の冒頭の一覧の変換（空の文字の null 化・換算の組など）を行う。勧めは、検査を通った各行を画面の lineItemSchema.parse に通して変換を借りること。quantityRowKey などの文字の上限は文字の数（符号位置）で数える（2026-11-28 の利用者の判断。requirements 17・214 を直した）。ID は画面と同じ版 1〜5 の UUID。uploadSlotId は大文字も受けるが、SLOT_ID_PATTERN は小文字だけなので、6.3 で見つからない扱いになる（発行は小文字なので実害は無い）
+- 6.2：register_received_quotation は received-quotation-tools.ts。変換は画面の lineItemsArraySchema・receivedQuotationLedgerFieldsSchema の safeParse を借りる（画面との比べは register-received-quotation.screen-parity.test.ts）。uploadSlotId は今は VALIDATION_FAILED で拒む塊があり、6.3 でこれを claim／release／consume に置き換える。二重登録の統合の試験は create に Buffer を添える包みを使うので、本当の経路は 6.3・6.4 で確かめる。未来の日時はサービスの acceptedAt と比べる

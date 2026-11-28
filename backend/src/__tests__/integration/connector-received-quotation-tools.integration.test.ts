@@ -663,11 +663,12 @@ describe('受領見積書の一覧と詳細の操作（統合・実 DB）', () =
         guard: getSharedConnectorGuard(),
         receivedQuotationService: service,
       });
-      expect(registered.map((t) => t.name)).toEqual([
-        'list_received_quotations',
-        'get_received_quotation',
+      // 3 つ目は登録の書き込みの操作（タスク 6.2）
+      expect(registered.map((t) => [t.name, t.scope])).toEqual([
+        ['list_received_quotations', 'read'],
+        ['get_received_quotation', 'read'],
+        ['register_received_quotation', 'write'],
       ]);
-      expect(registered.every((t) => t.scope === 'read')).toBe(true);
       const [list, detail] = registered;
       const ctx = contextOf(memberId);
       const before = new Date();

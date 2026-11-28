@@ -20,14 +20,38 @@
  * - 出力の記録は、実際に返した ID と件数で返す（3.1）
  *   - 一覧：返した受領見積書の ID と件数
  *   - 詳細：受領見積書の ID とその回に返した明細行の ID、件数は返した明細行の行数
+ * - register_received_quotation（タスク 6.2）：明細行だけの受領見積書を登録する（原本の添付は 6.3）
+ *   - 文脈は、見積依頼があれば見積依頼（ConnectorGuard が見積依頼の案件と指定の案件を照合する）、無ければ案件（10.1）
+ *   - 読取の確認は、`readingConfirmation` があれば確認済み・経路 ArchiBench・確認の日時は送られた値・確認者は接続した
+ *     利用者、無ければ未確認にする（10.4, 10.5）。日時の欠けと受け付けた時刻より後の日時はサービスが拒む（10.6）
+ *   - どちらの登録も ArchiBench の入口（`origin.kind: 'archibench'`）で外部アプリを渡し、作成の監査ログに残す（3.2）
+ *   - 6.1 のスキーマは変換を持たないので、画面の検査の変換を借りる（明細行は `lineItemSchema`、台帳の欄は
+ *     `receivedQuotationLedgerFieldsSchema`）。入力は 6.1 のスキーマで画面と同じ規則で検査済みのため、変換は失敗しない
+ *     - 数量表の行のキーは '' を null にするほかは受け取った文字のまま渡す（trim・正規化をしない。10.9）
+ *     - 金額は数量×単価と合わなくても、端数調整は正・負・0 のどれでも、送られた値のまま渡す（10.10, 10.11）
+ *   - サービスの誤りは、二重登録を既存の ID つきの DUPLICATE_ORIGINAL に（10.7）、見積依頼と案件の不在を NOT_FOUND に、
+ *     検査の誤りを VALIDATION_FAILED に替える。それ以外は投げ直し、共通の手順が INTERNAL にする
+ *   - 成功で識別子・原本の指紋・読取の確認と経路・同じ指紋の件数を返す（10.8）。書き込みなので出力の記録は無い
+ *   - `uploadSlotId` は原本の添付（6.3）まで受けず、何も保存せずに VALIDATION_FAILED にする
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 11.1, 11.2, 11.3, 11.4
- * Design: ReceivedQuotationTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、ExportAudit
+ * Requirements: 3.2, 10.1, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11, 11.1, 11.2, 11.3, 11.4
+ * Design: ReceivedQuotationTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、ExportAudit、ToolErrors
  */
 
+import { ZodError } from 'zod';
+import { EstimateRequestNotFoundError } from '../../errors/estimateRequestError.js';
+import { ProjectNotFoundError } from '../../errors/projectError.js';
+import { DuplicateOriginalError } from '../../errors/receivedQuotationError.js';
+import {
+  lineItemsArraySchema,
+  receivedQuotationLedgerFieldsSchema,
+} from '../../schemas/received-quotation.schema.js';
 import type {
+  CreateReceivedQuotationInput,
   LineItemInfo,
+  LineItemInput,
+  QuotationContext,
   ReceivedQuotationInfo,
   ReceivedQuotationService,
 } from '../../services/received-quotation.service.js';
@@ -45,16 +69,19 @@ import {
   truncateLongTextFields,
 } from '../result-budget.js';
 import { defineTool } from '../run-tool.js';
-import { createToolError } from '../tool-errors.js';
+import { createToolError, fromServiceError } from '../tool-errors.js';
 import {
   getReceivedQuotationInputSchema,
   listReceivedQuotationsInputSchema,
+  registerReceivedQuotationInputSchema,
   type GetReceivedQuotationInput,
   type ListReceivedQuotationsInput,
+  type RegisterReceivedQuotationInput,
 } from './received-quotation-tools.schemas.js';
 
 export const LIST_RECEIVED_QUOTATIONS_TOOL_NAME = 'list_received_quotations';
 export const GET_RECEIVED_QUOTATION_TOOL_NAME = 'get_received_quotation';
+export const REGISTER_RECEIVED_QUOTATION_TOOL_NAME = 'register_received_quotation';
 
 const READ_ANNOTATIONS: ToolAnnotations = {
   readOnlyHint: true,
@@ -63,11 +90,23 @@ const READ_ANNOTATIONS: ToolAnnotations = {
   openWorldHint: false,
 };
 
+/** 登録は呼ぶたびに受領見積書を 1 件足す（同じ入力の繰り返しで結果が変わる） */
+const WRITE_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+/** 原本の添付（タスク 6.3）の前に、アップロード先の ID を受けないときの理由 */
+const UPLOAD_SLOT_NOT_SUPPORTED_REASON =
+  '原本の添付（uploadSlotId）はまだ使えません。uploadSlotId を省き、明細行（lineItems）だけで登録してください';
+
 export interface ReceivedQuotationToolDeps {
   readonly guard: ConnectorGuard;
   readonly receivedQuotationService: Pick<
     ReceivedQuotationService,
-    'findByProjectId' | 'findById' | 'countSharedOriginals'
+    'findByProjectId' | 'findById' | 'countSharedOriginals' | 'create'
   >;
 }
 
@@ -122,6 +161,18 @@ export interface GetReceivedQuotationResult {
   readonly asOf: string;
 }
 
+/** 登録の結果（10.8） */
+export interface RegisterReceivedQuotationResult {
+  readonly receivedQuotationId: string;
+  /** 原本の指紋（sha256 の 16 進の小文字）。原本の無い登録は null */
+  readonly fileSha256: string | null;
+  readonly readingStatus: ReceivedQuotationInfo['readingStatus'];
+  /** 確認の経路（確認済みは ARCHIBENCH、未確認は null） */
+  readonly readingConfirmationRoute: ReceivedQuotationInfo['readingConfirmationRoute'];
+  /** 同じ案件で同じ原本の指紋を持つ、自分以外の受領見積書の数 */
+  readonly sharedOriginalCount: number;
+}
+
 export interface ReceivedQuotationToolDefinitions {
   readonly listReceivedQuotations: ToolDefinition<
     ListReceivedQuotationsInput,
@@ -130,6 +181,10 @@ export interface ReceivedQuotationToolDefinitions {
   readonly getReceivedQuotation: ToolDefinition<
     GetReceivedQuotationInput,
     GetReceivedQuotationResult
+  >;
+  readonly registerReceivedQuotation: ToolDefinition<
+    RegisterReceivedQuotationInput,
+    RegisterReceivedQuotationResult
   >;
 }
 
@@ -174,6 +229,89 @@ function toLineItemEntry(line: LineItemInfo): ReceivedQuotationLineItemEntry {
   const { receivedQuotationId: _omitted, ...entry } = line;
   const { item: cut, truncatedFields } = truncateLongTextFields(entry);
   return truncatedFields.length > 0 ? { ...cut, truncatedFields } : cut;
+}
+
+/** 6.1 の検査で画面と同じ規則を通った値を、画面の変換に通す。通らなければ欄の場所を入力に合わせた ZodError を投げる */
+function parseWithScreenRules<T>(
+  result: { success: true; data: T } | { success: false; error: ZodError },
+  pathPrefix: readonly PropertyKey[]
+): T {
+  if (result.success) {
+    return result.data;
+  }
+  throw new ZodError(
+    result.error.issues.map((issue) => ({ ...issue, path: [...pathPrefix, ...issue.path] }))
+  );
+}
+
+/**
+ * 登録の入力を、サービスの作成の入力にする（6.1 の一覧の変換）
+ *
+ * - 明細行：画面の `lineItemSchema` の変換（condition・classificationKey・quantityRowKey の '' を null、空白だけの
+ *   参考の理由を null、揃わない換算を null、揃った換算を組にする）。それ以外の文字は変えない
+ * - 台帳の欄：画面の台帳の欄の変換（quoteNumber・overallConditions・siteLocation・useType・workConditions の '' を null）
+ * - 省いた NET 金額は null、見積日は Date にする
+ * - 読取の確認は、確認済みの日時があれば CONFIRMED と送られた日時、無ければ UNCONFIRMED。入口は ArchiBench で外部アプリを持つ
+ */
+function toCreateInput(
+  input: RegisterReceivedQuotationInput,
+  externalClientId: string
+): CreateReceivedQuotationInput {
+  const lineItems: LineItemInput[] | undefined =
+    input.lineItems === undefined
+      ? undefined
+      : parseWithScreenRules(lineItemsArraySchema.safeParse(input.lineItems), ['lineItems']);
+  const ledger = parseWithScreenRules(
+    receivedQuotationLedgerFieldsSchema.safeParse({
+      vendorName: input.vendorName,
+      tradingPartnerId: input.tradingPartnerId,
+      quoteNumber: input.quoteNumber,
+      overallConditions: input.overallConditions,
+      siteLocation: input.siteLocation,
+      constructionKind: input.constructionKind,
+      useType: input.useType,
+      constructionPrice: input.constructionPrice,
+      workConditions: input.workConditions,
+      distanceKm: input.distanceKm,
+      adoption: input.adoption,
+      confirmedAmount: input.confirmedAmount,
+      quoteDiscriminator: input.quoteDiscriminator,
+    }),
+    []
+  );
+  const confirmedAt = input.readingConfirmation?.confirmedAt;
+
+  return {
+    ...ledger,
+    name: input.name,
+    submittedAt: new Date(input.submittedAt),
+    netAmount: input.netAmount ?? null,
+    ...(lineItems !== undefined ? { lineItems } : {}),
+    // 読取の確認の状態は入力に持たず、確認の日時の有無で決める（二重の指定を作らない）
+    readingStatus: confirmedAt !== undefined ? 'CONFIRMED' : 'UNCONFIRMED',
+    origin: {
+      kind: 'archibench',
+      // 欠けた・解けない日時はサービスが拒む（10.6）
+      readingConfirmedAt: confirmedAt !== undefined ? new Date(confirmedAt) : null,
+      externalClientId,
+    },
+  };
+}
+
+/** 登録のサービスの誤りのうち、Claude に理由を返せるものを替える。それ以外は null（投げ直して INTERNAL にする） */
+function fromRegisterError(error: unknown): ToolOutcome<never> | null {
+  if (error instanceof DuplicateOriginalError) {
+    return {
+      ok: false,
+      error: createToolError('DUPLICATE_ORIGINAL', { existingId: error.existing.id }),
+    };
+  }
+  // 判定の後に見積依頼・案件が論理削除された（論理削除された見積依頼は ConnectorGuard が拒まない）
+  if (error instanceof EstimateRequestNotFoundError || error instanceof ProjectNotFoundError) {
+    return { ok: false, error: createToolError('NOT_FOUND') };
+  }
+  const validation = fromServiceError(error);
+  return validation !== null ? { ok: false, error: validation } : null;
 }
 
 /** 受領見積書の一覧と詳細の操作の定義を作る（execute を直に呼ぶ試験と、表への登録の両方に使う） */
@@ -350,10 +488,91 @@ export function createReceivedQuotationToolDefinitions(
     },
   };
 
-  return { listReceivedQuotations, getReceivedQuotation };
+  const registerReceivedQuotation: ToolDefinition<
+    RegisterReceivedQuotationInput,
+    RegisterReceivedQuotationResult
+  > = {
+    name: REGISTER_RECEIVED_QUOTATION_TOOL_NAME,
+    title: '受領見積書の登録',
+    description:
+      '業者の見積を受領見積書として案件（estimateRequestId を渡せばその見積依頼の配下）に登録する。欄と検査は画面の登録と同じ。明細行の金額・数量表の行のキー（quantityRowKey）は送った値のまま保存する。利用者が読み取りの結果を確かめたときだけ readingConfirmation.confirmedAt に確かめた日時を渡し、確認済み（経路 ArchiBench）にする。省くと未確認。同じ案件に同じ原本・同じ見積の区別があれば DUPLICATE_ORIGINAL と existingId を返す。結果は receivedQuotationId・fileSha256・readingStatus・readingConfirmationRoute・sharedOriginalCount（範囲：書き込み）',
+    scope: 'write',
+    inputSchema: registerReceivedQuotationInputSchema,
+    annotations: WRITE_ANNOTATIONS,
+
+    async execute(
+      input: RegisterReceivedQuotationInput,
+      ctx: ConnectorCallContext
+    ): Promise<ToolOutcome<RegisterReceivedQuotationResult>> {
+      const permission = CONNECTOR_TOOL_PERMISSIONS.register_received_quotation;
+      // 見積依頼があれば、見積依頼の案件が指定の案件と一致することも判定する（2.5）
+      const decision = await deps.guard.authorize(
+        ctx,
+        permission,
+        input.estimateRequestId !== undefined
+          ? {
+              kind: 'estimateRequest',
+              projectId: input.projectId,
+              estimateRequestId: input.estimateRequestId,
+            }
+          : { kind: 'project', projectId: input.projectId }
+      );
+      if (!decision.allowed) {
+        return { ok: false, error: decision.error };
+      }
+
+      // 原本の添付（タスク 6.3）までは、アップロード先を受けずに何も保存しない
+      if (input.uploadSlotId !== undefined) {
+        return {
+          ok: false,
+          error: createToolError('VALIDATION_FAILED', {
+            fields: [{ path: 'uploadSlotId', reason: UPLOAD_SLOT_NOT_SUPPORTED_REASON }],
+          }),
+        };
+      }
+
+      const context: QuotationContext =
+        input.estimateRequestId !== undefined
+          ? { kind: 'estimateRequest', estimateRequestId: input.estimateRequestId }
+          : { kind: 'project', projectId: input.projectId };
+
+      try {
+        const createInput = toCreateInput(input, ctx.principal.clientId);
+        // 確認者と監査ログの実行者は接続した利用者（10.4, 3.2）
+        const { quotation, sharedOriginalCount } = await deps.receivedQuotationService.create(
+          context,
+          createInput,
+          ctx.principal.userId
+        );
+        return {
+          ok: true,
+          data: {
+            receivedQuotationId: quotation.id,
+            fileSha256: quotation.fileSha256,
+            readingStatus: quotation.readingStatus,
+            readingConfirmationRoute: quotation.readingConfirmationRoute,
+            sharedOriginalCount,
+          },
+          // 書き込みの操作は出力の記録を持たない（作成の監査ログはサービスが残す）
+          export: null,
+        };
+      } catch (error) {
+        const converted = fromRegisterError(error);
+        if (converted !== null) {
+          return converted;
+        }
+        throw error;
+      }
+    },
+  };
+
+  return { listReceivedQuotations, getReceivedQuotation, registerReceivedQuotation };
 }
 
-/** 操作の表（タスク 7）に収める形にした受領見積書の読み取りの操作。並びは list_received_quotations, get_received_quotation */
+/**
+ * 操作の表（タスク 7）に収める形にした受領見積書の操作。
+ * 並びは list_received_quotations, get_received_quotation（読み取り）, register_received_quotation（書き込み）
+ */
 export function createReceivedQuotationTools(
   deps: ReceivedQuotationToolDeps
 ): readonly RegisteredTool[] {
@@ -361,5 +580,6 @@ export function createReceivedQuotationTools(
   return [
     defineTool(definitions.listReceivedQuotations),
     defineTool(definitions.getReceivedQuotation),
+    defineTool(definitions.registerReceivedQuotation),
   ];
 }
