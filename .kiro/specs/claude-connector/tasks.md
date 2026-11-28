@@ -210,7 +210,7 @@
   - _Boundary: UploadSlotService_
   - _Requirements: 3.3, 9.2, 9.3, 9.6, 9.10, 10.3_
 
-- [ ] 5.2 アップロード先の発行の操作を作る
+- [x] 5.2 アップロード先の発行の操作を作る
   - 案件の閲覧範囲と見積依頼の編集の権限を確かめ、発行のサービスを呼び、トークンを応答で 1 回だけ返す
   - 範囲外と権限なしで発行されず、発行の結果に期限・上限・方法が示されることを統合の試験で確かめた状態になる
   - _Depends: 2.1, 2.6, 5.1_
@@ -405,3 +405,4 @@
 - 4.5：search_similar_prices は `createSimilarPriceTools`（backend/src/connector/tools/similar-price-tools.ts）で、7 で `new SimilarPriceService({prisma})` を渡す。上限は画面の SIMILAR_PRICE_QUERY_LIMITS をそのまま使い、空白は .trim() で除く。constructionKind だけは空の文字を受けない（画面は指定なしとして受ける。要件には反しないので残した）
 - 4.6：`createReceivedQuotationTools(deps)` は received-quotation-tools.ts にあり、7 で `{guard, receivedQuotationService}` を渡す。6.x の register_received_quotation も同じファイルに足す。一覧は Service が全件を返すので、操作の側で submittedAt desc → id asc に並べてから切る（design 485）。明細行は sortOrder → id。一覧の欄には、要件の欄に加えて name・estimateRequestId・readingConfirmedAt・total を返す
 - 5.1：UploadSlotService は backend/src/connector/upload/upload-slot.service.ts。issue は Result を返し、IssuedUploadSlot に token を持つ（5.2 が 1 回だけ返す）。claim は仮置きのファイルが無ければ CLAIMED から FAILED にする（design の図に無い遷移。FAILED の行は 5.5 が普通に消す）。storage は今 Pick<get|delete> で、5.3 で upload を足す。publicOrigin は connectorConfig.publicOrigin を渡す。consume は claim が成功したときだけ呼ぶ。backend の `npm run lint` の glob は引用されておらず深いファイルを拾わないので、新しいファイルはパスを明示して lint する
+- 5.2：create_upload_slot は `createUploadTools({guard, uploadSlotService})`（backend/src/connector/tools/upload-tools.ts）で、7 で `new UploadSlotService({prisma, storage, auditLogService, publicOrigin: connectorConfig.publicOrigin})` を渡す。contentType は schemas/received-quotation.schema.ts の `as const` の ALLOWED_MIME_TYPES で z.enum にした（サービスの定数と同じ値であることを単体の試験で確かめる）。トークンは data.uploadToken に 1 回だけ出す。tools/list に enum が出るかは 7 で確かめる
