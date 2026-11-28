@@ -347,7 +347,7 @@
   - _Boundary: e2e connector-uploads_
   - _Requirements: 3.3, 9.1, 9.2, 9.4, 9.5, 9.6, 9.7, 9.8, 9.10_
 
-- [ ] 9.7 (P) 受領見積書の登録を E2E で確かめる
+- [x] 9.7 (P) 受領見積書の登録を E2E で確かめる
   - 確認済みと未確認の登録、確認の日時の誤りの拒否、二重登録の既存の識別子、原本の添付、行のキー・数量×単価と合わない金額・端数調整の保存を確かめる
   - 別の案件・別の用途（DB の試料で作る）・まだ上げていない・使用済みのアップロード先を添えた登録が拒まれ、受領見積書ができないことを確かめる
   - 受領見積書の画面に経路「ArchiBench」と原本の指紋が出て、作成の監査ログに外部アプリの名称が出ることを確かめる
@@ -422,3 +422,4 @@
 - 9.4：監査ログの画面は connector_original_image_urls の記録に「期限: 900 秒」を出す（frontend の audit-log-actions.ts の定数。backend の ORIGINAL_URL_EXPIRES_IN_SECONDS とのずれは E2E が結果の expiresInSeconds と画面の値を突き合わせて見張る）。ローカルの保存先はファイルごとに <key>.meta.json を書くので、E2E の後片付けは本体と .meta.json を消し、作った調査のディレクトリを rmdir する（annotated-thumbnails は共有なので自分のキーだけ）
 - 9.5：入力の誤りは SDK の `Input validation error: Invalid arguments for tool <名>: <欄>: <理由>` の文で返り、E2E はこれを丸ごと比べる（SDK を上げて文が変わると赤になる）。画面の GET /api/quotations/:id は削除された見積依頼の配下も 200 で返す（estimate-request の欠け。申し送り）ので、その場合だけ画面と比べない。画面の似た単価 API は知らない欄を読み捨てる
 - 9.6：発行の結果に用途の欄は置かない（tasks の 9.6 の文を直した）。監査ログの画面は CONNECTOR_UPLOAD_ISSUED の記録に metadata.expiresAt を ja-JP の日時で「期限」として出す（E2E のブラウザは timezoneId を Asia/Tokyo に固定して比べる）。9.10 は受け口の PUT では起こせない（PUT は利用者を見ない）ので、同僚の登録で確かめる。R2_PUBLIC_URL を設定すると仮置きのキーが公開の URL で読める恐れがあり、本番の起動時の検査は未実装（申し送り）
+- 9.7：受領見積書の画面は原本の指紋を文字で出さない（frontend に fileSha256 の表示が無い）。要件 10.7・10.8 は画面の表示を求めていないので、E2E は一覧の画面が受け取った応答の fileSha256 と、編集のフォームが開く原本の SHA-256 で確かめる。design 904 行と tasks 9.7 の「画面に指紋が出る」の文は 9.8 で揃えるかを利用者に諮る
