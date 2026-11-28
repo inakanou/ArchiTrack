@@ -289,7 +289,7 @@ describe('定期処理の実行基盤の登録（統合・実 Redis）', () => {
     const inspector = createScheduledJobsQueue(redisUrl);
     try {
       const repeatables = await inspector.getRepeatableJobs();
-      expect(repeatables).toHaveLength(8);
+      expect(repeatables).toHaveLength(9);
       expect(repeatables).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -340,6 +340,13 @@ describe('定期処理の実行基盤の登録（統合・実 Redis）', () => {
             name: 'external-app-maintenance',
             id: 'external-app-maintenance',
             cron: '20 * * * *',
+            tz: 'Asia/Tokyo',
+          }),
+          // 使われなかったアップロード先の後始末（claude-connector のタスク5.5）
+          expect.objectContaining({
+            name: 'connector-upload-cleanup',
+            id: 'connector-upload-cleanup',
+            cron: '40 * * * *',
             tz: 'Asia/Tokyo',
           }),
         ])
@@ -396,7 +403,13 @@ describe('定期処理の実行基盤の登録（統合・実 Redis）', () => {
       );
       expect(nextExternalAppMaintenance.getUTCMinutes()).toBe(20);
       expect(nextExternalAppMaintenance.getTime() - Date.now()).toBeLessThanOrEqual(HOUR_MS);
-      expect(await inspector.getDelayedCount()).toBe(8);
+      // 使われなかったアップロード先の後始末（claude-connector のタスク5.5）の次の実行は毎時 40 分
+      const nextConnectorUploadCleanup = new Date(
+        repeatables.find((job) => job.name === 'connector-upload-cleanup')?.next ?? 0
+      );
+      expect(nextConnectorUploadCleanup.getUTCMinutes()).toBe(40);
+      expect(nextConnectorUploadCleanup.getTime() - Date.now()).toBeLessThanOrEqual(HOUR_MS);
+      expect(await inspector.getDelayedCount()).toBe(9);
     } finally {
       await inspector.close();
     }
