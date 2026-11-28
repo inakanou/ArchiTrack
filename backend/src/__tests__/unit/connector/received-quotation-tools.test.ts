@@ -10,7 +10,7 @@
  * - 明細行は並び順、同点は ID の昇順に並べる。同じ指紋の件数は 1 回目だけ数え、2 回目からは明細行だけを返す
  * - 読み取りの操作は 0 件でも出力の記録を返す（3.1）
  *
- * Requirements: 11.1, 11.2, 11.3, 11.4
+ * Requirements (claude-connector): 11.1, 11.2, 11.3, 11.4
  */
 
 import { describe, it, expect, vi } from 'vitest';

@@ -7,7 +7,7 @@
  *   `key` は対象の ID と絞り込みの条件の SHA-256 の先頭 16 字で、別の操作・別の対象の手掛かりを拒む
  * - 1 件の文字の欄は 2,000 字で切り、切った欄の名前を返す
  *
- * Requirements: 4.1, 4.2
+ * Requirements (claude-connector): 4.1, 4.2
  * Design: ResultBudget
  */
 

@@ -11,7 +11,7 @@
  * - アップロード先の ID を添えても、画面の規則で拒まれる入力はアップロード先を取り出す前に VALIDATION_FAILED にする
  *   （タスク 6.4）
  *
- * Requirements: 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8
+ * Requirements (claude-connector): 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8
  */
 
 import { describe, it, expect, vi } from 'vitest';

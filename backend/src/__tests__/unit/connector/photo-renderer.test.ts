@@ -3,12 +3,15 @@
  *
  * 保存先は偽物（Map）を渡し、画像は実物の sharp で作って縮める（ネットワークを使わない）。
  *
- * Requirements:
+ * Requirements (claude-connector):
  * - 6.3（注釈付きの縮小画像を返し、無ければ原画像を縮小した画像を返す）
  * - 6.5（返した画像が注釈付きか注釈なしかを示す）
  * - 6.6（保存先から取り出せないときは画像を外して理由を示す）
  * - 6.7（縮小しても上限に収まらない画像は外して理由を示す）
  * Design: PhotoRenderer
+ *
+ * @requirement claude-connector/REQ-6.6
+ * @requirement claude-connector/REQ-6.7
  */
 
 import { describe, expect, it, vi } from 'vitest';

@@ -7,7 +7,7 @@
  * - 入力の前後の空白を除き、空の条件は指定なしとして、画面の API と同じ問い合わせでサービスを呼ぶ（8.1）
  * - 権限が無ければサービスを呼ばない
  *
- * Requirements: 8.1, 8.2, 8.4
+ * Requirements (claude-connector): 8.1, 8.2, 8.4
  */
 
 import { describe, it, expect, vi } from 'vitest';

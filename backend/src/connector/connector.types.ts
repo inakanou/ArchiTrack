@@ -1,7 +1,7 @@
 /**
  * @fileoverview connector の共通の型（claude-connector タスク 1.6）
  *
- * Requirements: 3.4（閲覧範囲の外の記録に要求の識別と外部アプリを残す）、3.6（記録と結果に値を出さない）
+ * Requirements (claude-connector): 3.4（閲覧範囲の外の記録に要求の識別と外部アプリを残す）、3.6（記録と結果に値を出さない）
  * Design: Connector / Core の共通の型
  *
  * - 操作（tools）は Express の `Request` を受けず、ここの {@link ConnectorCallContext} だけを受ける

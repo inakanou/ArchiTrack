@@ -24,7 +24,9 @@
  *
  * 仮置きの取り出しの失敗（claim の中で戻す）と、release・consume の失敗の扱いは、5.1 と 6.3 の試験が持つ。
  *
- * Requirements: 10.12
+ * Requirements (claude-connector): 10.12
+ *
+ * @requirement claude-connector/REQ-10.12
  */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';

@@ -11,7 +11,7 @@
  * - 範囲外・論理削除・親の食い違いは不在と同じ NOT_FOUND になる（2.4, 2.5）
  * - 出力の記録の内容（種別・案件・返した件数と ID）が返り、共通の手順で外部アプリつきの記録になる（3.1）
  *
- * Requirements: 6.1, 6.2, 6.4
+ * Requirements (claude-connector): 6.1, 6.2, 6.4
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';

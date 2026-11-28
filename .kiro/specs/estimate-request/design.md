@@ -7210,6 +7210,7 @@ mailDisabledReason: {
 | Requirement | Summary | Components | Interfaces | Flows |
 |-------------|---------|------------|------------|-------|
 | 14.7 | 受領見積書の作成・更新・論理削除が確定したら監査ログを 1 件記録し、確定しなかったら残さない | ReceivedQuotationService の create・update・delete, AuditLogService の createLog, 受領見積書の経路と案件の配下の一覧の経路の組み立て | `POST /api/estimate-requests/:id/quotations`, `PUT /api/quotations/:quotationId`, `DELETE /api/quotations/:quotationId`（見積依頼の配下の同じ経路を含む） | - |
+| 14.8 | 確定しなかった作成と差し替えで送ったファイルを残さない（差し替え前のファイルは残す） | ReceivedQuotationService の create・update（送った格納先を覚え、確定しなかったときに取り除く補償の処理。下の「既存の不具合の是正（2026-11-27、タスク127.1、Requirement 14.8）」） | `POST /api/estimate-requests/:id/quotations`, `PUT /api/quotations/:quotationId` | - |
 
 ### Error Handling
 

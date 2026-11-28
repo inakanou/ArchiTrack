@@ -9,7 +9,7 @@
  *   connector が拒む・受けるで固める
  * - 読取の確認の状態（readingStatus）は入力に持たず、確認済みかどうかは readingConfirmation の有無と日時で受ける
  *
- * Requirements: 10.1, 10.9
+ * Requirements (claude-connector): 10.1, 10.9
  */
 
 import { describe, it, expect } from 'vitest';

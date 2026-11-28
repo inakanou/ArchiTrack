@@ -13,7 +13,7 @@
  *
  * 受領見積書の行は、論理削除と見積日・明細行の状態を直に作るため Prisma で作る。
  *
- * Requirements: 11.1, 11.2, 11.3, 11.4
+ * Requirements (claude-connector): 11.1, 11.2, 11.3, 11.4
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';

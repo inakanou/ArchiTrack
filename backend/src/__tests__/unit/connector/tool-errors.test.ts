@@ -1,7 +1,7 @@
 /**
  * @fileoverview 操作のエラーの文と、例外の安全な変換の確かめ（claude-connector タスク 2.3）
  *
- * Requirements: 3.6（トークン・URL の値をエラーの応答とログに出さない）、
+ * Requirements (claude-connector): 3.6（トークン・URL の値をエラーの応答とログに出さない）、
  *   4.3（通らなかった欄と理由を返す）、4.5（サーバーの側の失敗を示すエラーを返す）
  * Design: ToolErrors
  */

@@ -8,7 +8,7 @@
  *   操作の側で指定なしとして扱う（画面の API と同じ）
  * - 知らない欄は欄の名前を示す
  *
- * Requirements: 8.1, 8.4
+ * Requirements (claude-connector): 8.1, 8.4
  * Design: SimilarPriceTools, ToolErrors（入力の検査）
  */
 

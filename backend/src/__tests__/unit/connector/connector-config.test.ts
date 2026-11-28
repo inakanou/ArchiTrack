@@ -1,9 +1,12 @@
 /**
  * @fileoverview connector の設定の解決の確かめ（claude-connector タスク 1.7）
  *
- * Requirements: 1.6（設定が無効なら窓口を載せない）、9.3（本番・staging はアップロード先を HTTPS でだけ発行）、
+ * Requirements (claude-connector): 1.6（設定が無効なら窓口を載せない）、9.3（本番・staging はアップロード先を HTTPS でだけ発行）、
  * 9.11（本番・staging で公開の URL が https でなければ起動を止める）
  * Design: mountConnector と ConnectorConfig（`resolveConnectorConfig`）
+ *
+ * @requirement claude-connector/REQ-9.3
+ * @requirement claude-connector/REQ-9.11
  */
 
 import { describe, expect, it } from 'vitest';
@@ -62,7 +65,7 @@ describe('resolveConnectorConfig', () => {
 
     expect(error).toBeInstanceOf(ConnectorConfigError);
     expect((error as ConnectorConfigError).issues).toEqual([
-      'OAUTH_RESOURCE_URL: 本番と staging では https の URL にしてください',
+      'OAUTH_RESOURCE_URL: NODE_ENV が development・test 以外では https の URL にしてください',
     ]);
   });
 

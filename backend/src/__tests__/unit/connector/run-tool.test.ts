@@ -9,7 +9,7 @@
  * - 入力の検査に通らなければ欄と理由を返し、操作を呼ばない（4.3）
  * - 例外の文が結果に出ず、ログに利用者の ID が残る（4.5, design §Monitoring）
  *
- * Requirements: 3.1, 3.5, 4.1, 4.3, 4.5
+ * Requirements (claude-connector): 3.1, 3.5, 4.1, 4.3, 4.5
  * Design: runTool, defineTool, RunToolDeps
  */
 

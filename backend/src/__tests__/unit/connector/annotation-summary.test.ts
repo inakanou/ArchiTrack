@@ -1,7 +1,7 @@
 /**
  * @fileoverview 保存された注釈の要約の確かめ（claude-connector タスク 2.4）
  *
- * Requirements: 6.4（写真の注釈の内容（注釈の種類・文字・寸法の値）を文字で返す）
+ * Requirements (claude-connector): 6.4（写真の注釈の内容（注釈の種類・文字・寸法の値）を文字で返す）
  * Design: AnnotationSummary
  */
 

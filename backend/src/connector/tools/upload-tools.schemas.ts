@@ -7,7 +7,7 @@
  *   （サービスの定数と同じ値であることは単体の試験 upload-tools.schemas.test.ts が確かめる）
  * - `z.preprocess` は使わない（操作の一覧の JSON Schema への変換を崩さないため）
  *
- * Requirements: 9.1, 9.8
+ * Requirements (claude-connector): 9.1, 9.8
  * Design: UploadTools（create_upload_slot）, ToolErrors（入力の検査）
  */
 

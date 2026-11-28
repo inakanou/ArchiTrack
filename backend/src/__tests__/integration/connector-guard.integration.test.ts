@@ -8,7 +8,7 @@
  *   外部アプリつきの権限の拒否が監査に残る（2.3, 2.6, 3.4）
  * - 範囲外の案件の判定で、外部アプリつきの範囲外の記録が監査に残る（2.4, 3.4）
  *
- * Requirements: 2.1, 2.3, 2.4, 2.6, 3.4
+ * Requirements (claude-connector): 2.1, 2.3, 2.4, 2.6, 3.4
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';

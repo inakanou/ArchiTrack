@@ -10,7 +10,7 @@
  *   予算に入らなくなったら止め、その写真と残りの写真は `remainingImageIds` で返す（残りは取り出さない）
  * - 画像を外した写真も、コメントと注釈を返すので結果に含める
  *
- * Requirements: 6.3, 6.5, 6.6, 6.7
+ * Requirements (claude-connector): 6.3, 6.5, 6.6, 6.7
  * Design: PhotoRenderer
  */
 

@@ -318,6 +318,14 @@ export type FeaturePolicy =
  * 本タスクは既存の上限を一つも動かしていない。
  */
 export const FEATURE_POLICIES: Readonly<Record<string, FeaturePolicy>> = {
+  'claude-connector': {
+    mode: 'ratchet',
+    maxMissing: 0,
+    maxOrphans: 0,
+    maxUnparsed: 0,
+    reason:
+      'claude-connector のタスク 9.8（2026-11-28）で新設した。現況で欠落・死語ともに 0 件。ラチェットで 0 を維持する',
+  },
   'company-info': {
     mode: 'ratchet',
     maxMissing: 0,

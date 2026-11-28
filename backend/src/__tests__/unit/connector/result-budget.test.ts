@@ -1,7 +1,7 @@
 /**
  * @fileoverview 結果の大きさの計測と詰め方、続きの手掛かりの確かめ（claude-connector タスク 2.2）
  *
- * Requirements: 4.1（1 つの操作の結果を 15 万文字以内に収める）、4.2（分けて返し、続きの手掛かりを含める）
+ * Requirements (claude-connector): 4.1（1 つの操作の結果を 15 万文字以内に収める）、4.2（分けて返し、続きの手掛かりを含める）
  * Design: ResultBudget
  */
 

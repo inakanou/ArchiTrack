@@ -8,9 +8,11 @@
  *   原寸の URL は写真 0 枚の調査）で回し、
  *   それぞれが null でない出力の記録を返す（全ての読み取りの操作が出力を記録する不変条件。3.1）
  *
+ * - 受領見積書のサービスの遅延の解決は、呼ぶたびに解決し、解決できなければ操作を内部の失敗にする
+ *
  * 依存の部品は偽物にする（実 DB と /mcp を通した確かめは connector-tool-table の統合の試験）。
  *
- * Requirements: 1.5, 2.2, 3.1, 10.13
+ * Requirements (claude-connector): 1.5, 2.2, 3.1, 10.13
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -23,8 +25,10 @@ import type {
 import { createResultBudget } from '../../../connector/result-budget.js';
 import {
   createConnectorTools,
+  createLazyReceivedQuotationService,
   type ConnectorToolDeps,
 } from '../../../connector/tools/connector-tools.js';
+import type { ReceivedQuotationService } from '../../../services/received-quotation.service.js';
 import type { ExportKind } from '../../../services/export-audit.service.js';
 
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
@@ -385,4 +389,70 @@ describe('読み取りの操作の出力の記録（3.1）', () => {
       expect(deps.logger.error).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('受領見積書のサービスの遅延の解決（ファイルの保存先が未設定でも経路を載せる）', () => {
+  it('組み立てのときは解決せず、呼ぶたびに解決したサービスへ同じ引数で渡す', async () => {
+    const resolved = {
+      findByProjectId: vi.fn().mockResolvedValue(['list']),
+      findById: vi.fn().mockResolvedValue('detail'),
+      countSharedOriginals: vi.fn().mockResolvedValue(2),
+      create: vi.fn().mockResolvedValue('created'),
+    };
+    const resolve = vi.fn(() => resolved as unknown as ReceivedQuotationService);
+
+    const lazy = createLazyReceivedQuotationService(resolve);
+    expect(resolve).not.toHaveBeenCalled();
+
+    const args = ['a', 'b'] as unknown as Parameters<typeof lazy.findById>;
+    await expect(
+      lazy.findByProjectId(...(args as unknown as Parameters<typeof lazy.findByProjectId>))
+    ).resolves.toEqual(['list']);
+    await expect(lazy.findById(...args)).resolves.toBe('detail');
+    await expect(
+      lazy.countSharedOriginals(
+        ...(args as unknown as Parameters<typeof lazy.countSharedOriginals>)
+      )
+    ).resolves.toBe(2);
+    await expect(lazy.create(...(args as unknown as Parameters<typeof lazy.create>))).resolves.toBe(
+      'created'
+    );
+
+    expect(resolve).toHaveBeenCalledTimes(4);
+    for (const method of [
+      resolved.findByProjectId,
+      resolved.findById,
+      resolved.countSharedOriginals,
+      resolved.create,
+    ]) {
+      expect(method).toHaveBeenCalledWith('a', 'b');
+    }
+  });
+
+  it('保存先が無くて解決が投げれば、呼び出しの時点で例外になり、操作は内部の失敗を返す', async () => {
+    const lazy = createLazyReceivedQuotationService(() => {
+      throw new Error('Storage provider is not configured');
+    });
+    expect(() =>
+      lazy.findByProjectId(...([PROJECT_ID] as unknown as Parameters<typeof lazy.findByProjectId>))
+    ).toThrow('Storage provider is not configured');
+
+    const tools = createConnectorTools({ ...minimalDeps(), receivedQuotationService: lazy });
+    const deps = runDeps();
+    const result = await toolNamed(tools, 'list_received_quotations').run(
+      { projectId: PROJECT_ID },
+      ctx,
+      deps
+    );
+
+    expect(result.isError).toBe(true);
+    const block = result.content[0];
+    const error = (
+      JSON.parse(block?.type === 'text' ? block.text : '') as {
+        error: { code: string; retryable: boolean };
+      }
+    ).error;
+    expect(error).toMatchObject({ code: 'INTERNAL', retryable: true });
+    expect(deps.exportAudit.record).not.toHaveBeenCalled();
+  });
 });

@@ -8,7 +8,7 @@
  * - 範囲外の案件・不在の案件・見積依頼の編集の権限が無い利用者には発行しない（9.8）
  * - トークンと URL は、出力の記録・ログ・誤りの文に残さない（3.6）
  *
- * Requirements: 9.1, 9.8
+ * Requirements (claude-connector): 9.1, 9.8
  */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';

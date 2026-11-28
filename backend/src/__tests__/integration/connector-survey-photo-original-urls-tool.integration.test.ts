@@ -13,7 +13,7 @@
  * - 期限（900 秒）と期限の後の拒否（7.2, 7.3）は、R2 の保存先の単体の試験で確かめる
  *   （ローカルの保存先は期限を持たないため）
  *
- * Requirements: 3.3, 7.1, 7.2, 7.3, 7.4, 7.5
+ * Requirements (claude-connector): 3.3, 7.1, 7.2, 7.3, 7.4, 7.5
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';

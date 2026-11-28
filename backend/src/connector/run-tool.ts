@@ -11,7 +11,7 @@
  * - 失敗のログには要求の ID・操作の名前・エラーの種類に加えて利用者の ID を残す（design §Monitoring）。
  *   例外は fromUnknown が `{ err }` を伏せてログと Sentry に残す（design §ToolErrors）
  *
- * Requirements: 3.1, 3.5, 4.1, 4.3, 4.5
+ * Requirements (claude-connector): 3.1, 3.5, 4.1, 4.3, 4.5
  * Design: runTool, defineTool, RunToolDeps
  */
 

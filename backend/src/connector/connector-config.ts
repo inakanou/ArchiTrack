@@ -2,10 +2,10 @@
  * @fileoverview connector の設定の解決（claude-connector タスク 1.7）
  *
  * 外部アプリの資源の URL（`OAUTH_RESOURCE_URL`）から、公開の origin・許可するホスト名・認可サーバーを作る。
- * 本番と staging（どちらも NODE_ENV=production）で公開の origin が https でなければ、
+ * NODE_ENV が development・test 以外（本番と staging の production も、未設定も含む）で公開の origin が https でなければ、
  * 起動を止める（アップロード先の URL はこの origin から作るため。要件9.3・9.11）。
  *
- * Requirements: 1.6, 9.3, 9.11
+ * Requirements (claude-connector): 1.6, 9.3, 9.11
  * Design: mountConnector と ConnectorConfig
  */
 
@@ -53,7 +53,7 @@ function parseHttpUrl(value: string): URL | null {
  * @param issuer - 認可サーバーの識別子（`OAUTH_ISSUER`）
  * @param nodeEnv - `NODE_ENV` の値
  * @returns 解決した設定
- * @throws {ConnectorConfigError} URL が読めないとき、または本番と staging で公開の origin が https でないとき
+ * @throws {ConnectorConfigError} URL が読めないとき、または NODE_ENV が development・test 以外で公開の origin が https でないとき
  */
 export function resolveConnectorConfig(
   resourceUrl: string,
@@ -67,7 +67,9 @@ export function resolveConnectorConfig(
   if (resource === null) {
     issues.push('OAUTH_RESOURCE_URL: http または https の URL にしてください');
   } else if (requireHttps && resource.protocol !== 'https:') {
-    issues.push('OAUTH_RESOURCE_URL: 本番と staging では https の URL にしてください');
+    issues.push(
+      'OAUTH_RESOURCE_URL: NODE_ENV が development・test 以外では https の URL にしてください'
+    );
   }
   if (parseHttpUrl(issuer) === null) {
     issues.push('OAUTH_ISSUER: http または https の URL にしてください');

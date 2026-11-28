@@ -12,7 +12,7 @@
  *
  * 共有の試験 DB には他の試験の明細行も残りうるため、試験の行には試験ごとの単位を付け、単位で絞る。
  *
- * Requirements: 8.1, 8.2, 8.3, 8.4
+ * Requirements (claude-connector): 8.1, 8.2, 8.3, 8.4
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';

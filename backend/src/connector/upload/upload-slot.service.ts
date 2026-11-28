@@ -17,7 +17,7 @@
  *   次の回に回す。定期処理（upload-cleanup.job.ts）が毎時 40 分に呼ぶ
  * 判定（閲覧範囲と見積依頼の編集の権限）は操作の側（create_upload_slot・register_received_quotation）が行う。
  *
- * Requirements: 3.3, 9.2, 9.3, 9.4, 9.5, 9.6, 9.9, 9.10, 10.3
+ * Requirements (claude-connector): 3.3, 9.2, 9.3, 9.4, 9.5, 9.6, 9.9, 9.10, 10.3
  * Design: Connector / Upload > UploadSlotService, UploadCleanupJob
  */
 
@@ -157,7 +157,7 @@ export interface UploadSlotServiceDeps {
   readonly prisma: PrismaClient;
   readonly storage: UploadSlotStorage;
   readonly auditLogService: Pick<IAuditLogService, 'createLog'>;
-  /** ConnectorConfig の公開の origin（本番と staging では https が設定の解決で保証される。9.3） */
+  /** ConnectorConfig の公開の origin（NODE_ENV が development・test 以外では https が設定の解決で保証される。9.3） */
   readonly publicOrigin: string;
   readonly logger?: Pick<Logger, 'error' | 'warn'>;
 }

@@ -17,7 +17,7 @@
  * - 出力の記録は、実際に返した案件の ID と件数で返す（一覧は案件なしの種別。3.1）
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 2.7, 5.1, 5.2, 5.3
+ * Requirements (claude-connector): 2.7, 5.1, 5.2, 5.3
  * Design: ProjectTools（Connector / Tools）、ResultBudget（ページ送り）
  */
 

@@ -4,7 +4,7 @@
  * - connector 専用の JSON 向けのスキーマ。文は日本語で、知らない欄は欄の名前を示す
  * - `z.preprocess` は使わない（操作の一覧の JSON Schema への変換を崩さないため）
  *
- * Requirements: 10.1, 10.9, 11.1, 11.2
+ * Requirements (claude-connector): 10.1, 10.9, 11.1, 11.2
  * Design: ReceivedQuotationTools, ToolErrors（入力の検査）
  */
 

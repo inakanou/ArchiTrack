@@ -6,7 +6,7 @@
  * サービスの create に渡る入力が、入口（origin）と読取の確認の状態（readingStatus）を除いて等しいことを確かめる。
  * 画面は FormData で受けるので、数の欄と明細行（JSON の文字）は FormData の形で渡す。
  *
- * Requirements: 10.1（画面と同じ欄・同じ検査で登録する）
+ * Requirements (claude-connector): 10.1（画面と同じ欄・同じ検査で登録する）
  */
 
 import { describe, it, expect, vi } from 'vitest';

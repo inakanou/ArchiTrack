@@ -10,7 +10,7 @@
  * - 書き込みの範囲の step-up は /mcp への登録（3.2）が `scope: 'write'` を見て付ける
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 9.1, 9.8
+ * Requirements (claude-connector): 9.1, 9.8
  * Design: UploadTools（Connector / Tools）、UploadSlotService
  */
 

@@ -16,7 +16,7 @@
  * 読み出しの経路（GET など）は置かない（9.7）。応答はすべて JSON で `Cache-Control: no-store` を付け、
  * エラーの応答・ログ・Sentry にトークンも `Authorization` の値も含めない（3.6）。
  *
- * Requirements: 3.6, 9.4, 9.5, 9.6, 9.7
+ * Requirements (claude-connector): 3.6, 9.4, 9.5, 9.6, 9.7
  * Design: UploadRoutes、UploadSlotService（受け取り）
  */
 

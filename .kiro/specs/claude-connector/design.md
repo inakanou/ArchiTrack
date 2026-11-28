@@ -68,10 +68,10 @@
 ## Architecture
 
 ### Existing Architecture Analysis
-- `mountExternalAppOAuth`（`backend/src/oauth/provider.ts:465`）は、`OAUTH_ALLOWED_CLIENTS` が無ければ null を返し、何も載せない。connector も、この戻り値があるときだけ載せる（1.6）
+- `mountExternalAppOAuth`（`backend/src/oauth/provider.ts`）は、`OAUTH_ALLOWED_CLIENTS` が無ければ null を返し、何も載せない。connector も、この戻り値があるときだけ載せる（1.6）
 - `protect(scope)` は認証→回数制限（利用者ごと、1 分 120 回）→範囲の順に通し、主体を WeakMap に置く。401 には `resource_metadata` を、429 には `Retry-After` と `retryAfterSeconds` を付ける
 - 業務の取得系のサービスは閲覧範囲を判定せず、route の `requireProjectScope`（`req.user` が前提）に頼る。外部アプリの経路は `req.user` を設定しないため、connector は要求に依存しない判定を自分で持つ
-- 本文の解析：`express.json({limit:'5mb'})` は app.ts:157 で全体に掛かる。外部アプリの経路は、それより前に経路ごとの解析で載っている
+- 本文の解析：`express.json({limit:'5mb'})` は `backend/src/app.ts` で全体に掛かる。外部アプリの経路は、それより前に経路ごとの解析で載っている
 - nginx は `/mcp` を SPA の振り先に落とす。共通の中継の設定（`frontend/nginx-proxy-params.conf`）は `Host` を書き換えないので、backend には内部のホスト名が届く
 
 ### Architecture Pattern & Boundary Map
@@ -166,7 +166,7 @@ backend/prisma/migrations/<timestamp>_connector_upload_slots/migration.sql
 - `backend/src/types/audit-log.types.ts` — `CONNECTOR_UPLOAD_ISSUED` を足す
 - `backend/src/middleware/authorize.middleware.ts` — `recordPermissionCheckFailure` を export し、metadata に足す `externalClientId` を任意の引数で受ける
 - `backend/src/services/project-scope-denial.service.ts` — `recordProjectScopeDenied` の context に任意の `externalClientId` を足し、監査の metadata に残す（3.4, 3.7）
-- `backend/src/middleware/estimate-request-project-scope.middleware.ts` — `findProjectIdOfReceivedQuotation(prisma, id)` を足す。受領見積書の `projectId`、無ければ見積依頼の案件を返し、受領見積書か見積依頼が論理削除されていれば null を返す
+- `backend/src/middleware/estimate-request-project-scope.middleware.ts` — `findProjectIdOfReceivedQuotation(prisma, id)` を足す。受領見積書の `projectId`、無ければ見積依頼の案件を返し、受領見積書か見積依頼の `deletedAt` が入っていれば null を返す
 - `backend/src/services/received-quotation.service.ts`
   - `QuotationOrigin` の `archibench` に `externalClientId` を足し、作成の監査ログの metadata に残す（3.2）
   - `countSharedOriginals(quotation)` を足す（11.2）
@@ -293,11 +293,11 @@ sequenceDiagram
 | runTool | Connector/Core | 操作の共通の手順 | 2.1, 3.1, 3.5, 4.1-4.5 | Guard, Budget, ExportAudit (P0) | Service |
 | ConnectorGuard | Connector/Core | 権限・閲覧範囲・親の一致 | 2.1-2.7, 3.4 | RBAC, ProjectScopeService (P0) | Service |
 | ResultBudget | Connector/Core | 上限とページ送り | 4.1, 4.2 | - | Service |
-| ToolErrors | Connector/Core | エラーの文と安全な変換 | 3.6, 4.3, 4.5 | logger (P1) | Service |
+| ToolErrors | Connector/Core | エラーの文と安全な変換 | 2.3, 3.6, 4.3, 4.5 | logger (P1) | Service |
 | AnnotationSummary | Connector/Domain | 注釈の文字への変換 | 6.4 | - | Service |
 | PhotoRenderer | Connector/Domain | 画像の選択と縮小 | 6.3, 6.5-6.7 | StorageProvider, sharp (P0) | Service |
 | ProjectTools / SiteSurveyTools / SimilarPriceTools / ReceivedQuotationTools / UploadTools | Connector/Tools | 11 の操作 | 5-11 | 業務のサービス (P0) | Service |
-| UploadSlotService | Connector/Upload | アップロード先の状態 | 9.*, 10.2, 10.3 | Prisma, StorageProvider (P0) | Service, State |
+| UploadSlotService | Connector/Upload | アップロード先の状態 | 3.3, 9.1, 9.2, 9.4-9.8, 9.10, 10.2, 10.3, 10.12 | Prisma, StorageProvider (P0) | Service, State |
 | UploadRoutes | Connector/Upload | 受け口 | 9.4-9.7, 3.6 | UploadSlotService (P0) | API |
 | UploadCleanupJob | Connector/Upload | 後始末 | 9.9 | UploadSlotService (P0) | Batch |
 | ReceivedQuotationService（改修） | estimate-request/Service | 外部アプリの監査、同じ指紋の件数 | 3.2, 11.2, 11.4 | - | Service |
@@ -512,7 +512,7 @@ export interface ResultBudget {
 | Field | Detail |
 |-------|--------|
 | Intent | エラーの文の作り方と、例外の安全な変換 |
-| Requirements | 3.6, 4.3, 4.5 |
+| Requirements | 2.3, 3.6, 4.3, 4.5 |
 
 - 入力の検査は、SDK が登録の `inputSchema` で行う。検査に通らないと SDK が `isError` にし、欄の場所と理由を返す（4.3）
   - スキーマは connector 専用の JSON 向けのもの（操作の群ごとの `tools/*.schemas.ts`）で、日本語の文を持つ
@@ -546,7 +546,7 @@ export interface ResultBudget {
 - 「読み取り」は必須の範囲（user-authentication 47.5）なので、`protect('read')` はすべての接続で通る。書き込みは操作ごとに `scopeChallenge` で判定する
 - 画面用のトークンは `protect` の検証で 401 になる（1.4。user-authentication 51.3）
 - `ConnectorConfig`：`resourceUrl`（`OAUTH_RESOURCE_URL`）から公開の origin とホスト名を作る
-  - `NODE_ENV=production`（本番と staging）で origin が `https:` でなければ、`ConnectorConfigError` を投げて起動を止める（9.11）
+  - `NODE_ENV` が `development`・`test` 以外（本番と staging の `production` も、未設定も含む）で origin が `https:` でなければ、`ConnectorConfigError` を投げて起動を止める（9.11）
   - アップロード先の URL はこの origin から作る（9.3）
 - `protect` の回数制限は、initialize・notifications・tools/list を含むすべての POST を利用者の枠（1 分 120 回）で数える。Claude が会話の初めに送る 2〜3 回はこの枠に入る。まとめて返す操作で、1 回の作業の要求の数を抑える
 
@@ -709,7 +709,7 @@ export interface PhotoRenderer {
 | Field | Detail |
 |-------|--------|
 | Intent | 1 回限りのアップロード先の発行・受け取り・使用 |
-| Requirements | 9.1, 9.2, 9.4, 9.5, 9.6, 9.8, 9.10, 10.2, 10.3, 3.3 |
+| Requirements | 9.1, 9.2, 9.4, 9.5, 9.6, 9.7, 9.8, 9.10, 10.2, 10.3, 10.12, 3.3 |
 
 **Responsibilities & Constraints**
 - 発行

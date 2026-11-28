@@ -3,7 +3,7 @@
  *
  * 外部アプリが窓口の URL から認可サーバーと使える範囲を知るための本文を、認証なしで返す。
  *
- * Requirements: 1.2
+ * Requirements (claude-connector): 1.2
  * Design: ProtectedResourceMetadata
  */
 

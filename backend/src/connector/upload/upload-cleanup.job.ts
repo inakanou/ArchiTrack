@@ -9,7 +9,7 @@
  * - ファイルの保存先は実行のはじめに 1 度解決する。未設定なら行もファイルも消さずに処理を失敗にし、Bull の再試行の後に
  *   エラーログと Sentry へ送る（soft-deleted-project-purge.job.ts と同じ形）
  *
- * Requirements: 9.9
+ * Requirements (claude-connector): 9.9
  * Design: Connector / Upload > UploadCleanupJob
  */
 

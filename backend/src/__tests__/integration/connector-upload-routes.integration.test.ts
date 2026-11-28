@@ -14,7 +14,7 @@
  * - エラーの応答・ログ・Sentry に、トークンも `Authorization` の値も無い（3.6）
  * - app.ts が受け口の部品（回数制限の保存先・ファイルの保存先・アップロード先のサービス）を connector に渡している
  *
- * Requirements: 3.6, 9.4, 9.5, 9.6, 9.7
+ * Requirements (claude-connector): 3.6, 9.4, 9.5, 9.6, 9.7
  * Design: UploadRoutes、UploadSlotService（受け取り）、mountConnector と ConnectorConfig
  */
 

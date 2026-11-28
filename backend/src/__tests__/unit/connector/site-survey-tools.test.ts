@@ -11,7 +11,9 @@
  *   - 注釈は指定の写真の分を 1 回でまとめて読み、コメントは 2,000 字で切って欄の名前を示す
  *   - 予算は文字の欄と続きの ID の分を除いて渡し、画像を外した写真も記録に数える
  *
- * Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7
+ * Requirements (claude-connector): 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7
+ *
+ * @requirement claude-connector/REQ-6.7
  */
 
 import { describe, it, expect, vi } from 'vitest';

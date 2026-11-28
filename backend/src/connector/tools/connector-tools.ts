@@ -13,7 +13,7 @@
  * 依存の部品はアプリの組み立て（app.ts）が既存の部品で作って渡す。アップロード先のサービスは
  * 発行（create_upload_slot）・受け口・登録（register_received_quotation）で同じインスタンスを使う（6.3）。
  *
- * Requirements: 1.5, 2.2, 3.1, 10.13
+ * Requirements (claude-connector): 1.5, 2.2, 3.1, 10.13
  * Design: McpServerFactory、Connector / Tools
  */
 

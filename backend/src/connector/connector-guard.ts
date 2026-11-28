@@ -19,7 +19,7 @@
  *   画面の案件の詳細が受領見積書の欄を `RBACService.hasPermission` で絞り、記録を残さないのと同じ
  *   （get_project の受領見積書の件数。2.7。2026-11-28 の利用者の判断）
  *
- * Requirements: 2.1, 2.3, 2.4, 2.5, 2.6, 2.7, 3.4
+ * Requirements (claude-connector): 2.1, 2.3, 2.4, 2.5, 2.6, 2.7, 3.4
  * Design: ConnectorGuard
  */
 

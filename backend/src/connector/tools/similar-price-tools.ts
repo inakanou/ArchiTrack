@@ -11,7 +11,7 @@
  * - 出力の記録は案件なしの種別で、実際に返した候補の明細行の ID と件数で返す（3.1）
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 8.1, 8.2, 8.3, 8.4
+ * Requirements (claude-connector): 8.1, 8.2, 8.3, 8.4
  * Design: SimilarPriceTools（Connector / Tools）、ResultBudget（詰め方）
  */
 

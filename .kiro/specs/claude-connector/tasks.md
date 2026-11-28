@@ -356,7 +356,7 @@
   - _Boundary: e2e connector-registration_
   - _Requirements: 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11_
 
-- [ ] 9.8 要件カバレッジの対象外を登録し、全ての試験と関門を通して文書を揃える
+- [x] 9.8 要件カバレッジの対象外を登録し、全ての試験と関門を通して文書を揃える
   - E2E で起こせない 13 件を、理由と代わりの確かめ方つきで対象外に登録する
     - 1.6（設定が無効な環境）：3.1 の統合の試験
     - 1.7（要求の間で状態を持ち越さない）：1.1 の単体の試験と 3.2 の統合の試験
@@ -423,3 +423,4 @@
 - 9.5：入力の誤りは SDK の `Input validation error: Invalid arguments for tool <名>: <欄>: <理由>` の文で返り、E2E はこれを丸ごと比べる（SDK を上げて文が変わると赤になる）。画面の GET /api/quotations/:id は削除された見積依頼の配下も 200 で返す（estimate-request の欠け。申し送り）ので、その場合だけ画面と比べない。画面の似た単価 API は知らない欄を読み捨てる
 - 9.6：発行の結果に用途の欄は置かない（tasks の 9.6 の文を直した）。監査ログの画面は CONNECTOR_UPLOAD_ISSUED の記録に metadata.expiresAt を ja-JP の日時で「期限」として出す（E2E のブラウザは timezoneId を Asia/Tokyo に固定して比べる）。9.10 は受け口の PUT では起こせない（PUT は利用者を見ない）ので、同僚の登録で確かめる。R2_PUBLIC_URL を設定すると仮置きのキーが公開の URL で読める恐れがあり、本番の起動時の検査は未実装（申し送り）
 - 9.7：受領見積書の画面は原本の指紋を文字で出さない（frontend に fileSha256 の表示が無い）。要件 10.7・10.8 は画面の表示を求めていないので、E2E は一覧の画面が受け取った応答の fileSha256 と、編集のフォームが開く原本の SHA-256 で確かめる。design 904 行と tasks 9.7 の「画面に指紋が出る」の文は 9.8 で揃えるかを利用者に諮る
+- 9.8：関門の見出しの上限（機能名を欠く 1980 件）を超えないよう、connector の試験とコードの見出しは `Requirements (claude-connector):` の形で書く。pre-push の backend の coverage:check（≤30% で失敗）に合わせ、connector の部品は単体の試験でも 80% 以上にする（2026-11-29 の利用者の判断。vitest の除外に足さない）。実測の記録で「N 行」と書くと check:design-code-refs が行番号と読むので「N 件」と書く。spec が増えたら MINIMUM_DESIGN_DOCUMENTS と design-documents-scanned を同じ差分で上げる。https を求める条件は NODE_ENV が development・test 以外（未設定を含む）で、注釈・誤りの文言・design を揃えた（2026-11-29 の利用者の判断）

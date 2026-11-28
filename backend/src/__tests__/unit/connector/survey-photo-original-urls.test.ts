@@ -10,7 +10,9 @@
  * - 発行に失敗したときは INTERNAL（再試行可）にし、記録しない
  * - 出力の記録は connector_original_image_urls で、URL を含めない（3.3）
  *
- * Requirements: 3.3, 7.1, 7.2, 7.3, 7.4
+ * Requirements (claude-connector): 3.3, 7.1, 7.2, 7.3, 7.4
+ *
+ * @requirement claude-connector/REQ-7.3
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';

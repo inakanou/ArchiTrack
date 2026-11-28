@@ -47,4 +47,28 @@ describe('connector の載せ方（外部アプリの設定なし。要件1.6）
       expect(response.body.resource).toBeUndefined();
     }
   );
+
+  it.each(['post', 'get'] as const)(
+    '%s /mcp は窓口を載せないので、載っていない経路と同じ形の 404 を返す',
+    async (method) => {
+      // 載っていない経路の 404 の形（notFoundHandler）を基準にする
+      const baseline = await request(app)[method]('/no-such-connector-endpoint');
+      expect(baseline.status).toBe(404);
+
+      const response = await request(app)
+        [method]('/mcp')
+        .set('Accept', 'application/json, text/event-stream')
+        .set('Content-Type', 'application/json')
+        .set('Authorization', 'Bearer not-a-real-token')
+        .send(method === 'post' ? { jsonrpc: '2.0', id: 1, method: 'tools/list' } : undefined);
+
+      expect(response.status).toBe(404);
+      // 窓口の 401 の挑戦も、JSON-RPC の応答も返さない
+      expect(response.headers['www-authenticate']).toBeUndefined();
+      expect(response.body.jsonrpc).toBeUndefined();
+      // 本文が載っていない経路の 404（問題の詳細）と同じ形。経路を含む instance だけが違う
+      expect(baseline.body.instance).toBe('/no-such-connector-endpoint');
+      expect(response.body).toEqual({ ...baseline.body, instance: '/mcp' });
+    }
+  );
 });

@@ -10,7 +10,7 @@
  * - 同時の 2 つの使用は 1 つだけが勝つ
  * - 失敗で上げ済みに戻り、成功で使用済みになって仮置きが消える。行が先に消されていても正常として扱う（10.3）
  *
- * Requirements: 3.3, 9.2, 9.3, 9.6, 9.10, 10.3
+ * Requirements (claude-connector): 3.3, 9.2, 9.3, 9.6, 9.10, 10.3
  */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';

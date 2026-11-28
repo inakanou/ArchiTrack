@@ -11,7 +11,7 @@
  *   扱わない形（URL の全体・JWT・不透明なトークン）があるため、渡す前にこの層で伏せた写しを作る
  * - 結果は `isError: true` の MCP の結果で、`content` の text の塊に JSON を入れる（`structuredContent` は使わない）
  *
- * Requirements: 3.6（トークン・URL の値をエラーの応答とログに出さない）、4.3（通らなかった欄と理由）、
+ * Requirements (claude-connector): 3.6（トークン・URL の値をエラーの応答とログに出さない）、4.3（通らなかった欄と理由）、
  *   4.5（サーバーの側の失敗を示すエラー）
  * Design: ToolErrors
  */

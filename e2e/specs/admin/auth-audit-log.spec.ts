@@ -415,7 +415,9 @@ test.describe('認証・アカウント操作とデータ出力の監査の記�
     await expect(consentDetail).toContainText('IP: 198.51.100.23');
     await expect(consentDetail).toContainText('ユーザーエージェント: E2E-Detail-Agent/1.0');
     await expect(consentDetail).toContainText('理由: USER_CONSENTED');
-    await expect(consentDetail).toContainText('外部アプリ: architrack-test-client');
+    // 一覧の API は識別子に外部アプリの名称（試験の環境の OAUTH_ALLOWED_CLIENTS の displayName）を添え、
+    // 画面は「名称（識別子）」で出す（claude-connector 要件3.7・タスク8）
+    await expect(consentDetail).toContainText('外部アプリ: Test App（architrack-test-client）');
     await expect(consentDetail).toContainText('範囲: read write');
     await expect(consentDetail).not.toContainText(consentEmail);
   });

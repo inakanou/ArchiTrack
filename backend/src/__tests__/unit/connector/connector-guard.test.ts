@@ -9,7 +9,7 @@
  * - 操作と権限の対応は画面と同じ（2.7）
  * - 表示を絞るための権限の有無は、無くても記録も観測もしない（2.7）
  *
- * Requirements: 2.1, 2.3, 2.4, 2.5, 2.6, 2.7, 3.4
+ * Requirements (claude-connector): 2.1, 2.3, 2.4, 2.5, 2.6, 2.7, 3.4
  * Design: ConnectorGuard
  */
 

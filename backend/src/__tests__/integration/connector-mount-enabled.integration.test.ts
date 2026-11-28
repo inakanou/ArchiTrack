@@ -9,6 +9,8 @@
  *
  * @requirement claude-connector/REQ-1.2
  * @requirement claude-connector/REQ-1.6
+ * @requirement claude-connector/REQ-9.3
+ * @requirement claude-connector/REQ-9.11
  */
 
 import { generateKeyPairSync, randomBytes } from 'crypto';

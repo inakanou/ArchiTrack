@@ -11,7 +11,9 @@
  * - 指定の現場調査に属さない ID が混ざると、全体を NOT_FOUND にする（2.5）
  * - 出力の記録は、現場調査の ID と返した写真の ID・枚数で、画像を外した写真も数える（3.1）
  *
- * Requirements: 6.3, 6.4, 6.5, 6.6, 6.7
+ * Requirements (claude-connector): 6.3, 6.4, 6.5, 6.6, 6.7
+ *
+ * @requirement claude-connector/REQ-6.6
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';

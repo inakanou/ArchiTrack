@@ -1,7 +1,7 @@
 /**
  * @fileoverview MCP の公式 SDK v2 で、要求ごとに別のサーバーが作られることの確かめ（claude-connector タスク 1.1）
  *
- * Requirements: 1.7（一つの要求の処理に、別の利用者の要求の状態を持ち越さない）
+ * Requirements (claude-connector): 1.7（一つの要求の処理に、別の利用者の要求の状態を持ち越さない）
  * Design: Technology Stack、McpServerFactory（`createMcpHandler(factory, { legacy: 'stateless', responseMode: 'json' })`）
  *
  * 試験の中だけの操作 1 つのサーバー（fixtures/fixed-response-mcp-server.ts）を使う。

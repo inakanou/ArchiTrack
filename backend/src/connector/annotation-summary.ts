@@ -11,7 +11,7 @@
  * - 字は符号位置で数え、サロゲートペアを分けない
  * - 保存データは壊れていることがあるため、例外を投げない。読めないデータは空の一覧、読めない要素は `other` にする
  *
- * Requirements: 6.4
+ * Requirements (claude-connector): 6.4
  * Design: AnnotationSummary
  */
 

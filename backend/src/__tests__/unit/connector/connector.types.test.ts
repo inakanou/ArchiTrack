@@ -1,7 +1,7 @@
 /**
  * @fileoverview connector の要求の情報から、既存の記録の部品へ渡す形への変換の確かめ（claude-connector タスク 1.6）
  *
- * Requirements: 3.4（閲覧範囲の外の記録に要求の識別と外部アプリを残す）、3.6（記録に値を出さない）
+ * Requirements (claude-connector): 3.4（閲覧範囲の外の記録に要求の識別と外部アプリを残す）、3.6（記録に値を出さない）
  * Design: Connector / Core の共通の型（`toAuditRequestContext`・`toScopeDenialContext`）
  */
 

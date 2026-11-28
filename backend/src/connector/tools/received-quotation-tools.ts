@@ -42,7 +42,7 @@
  *       どちらも失敗を記録する（使用中のまま残った行は 1 回限りのまま、後始末の定期処理が消す）
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11, 11.1, 11.2, 11.3,
+ * Requirements (claude-connector): 3.2, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11, 11.1, 11.2, 11.3,
  *   11.4
  * Design: ReceivedQuotationTools（Connector / Tools）、UploadSlotService、ResultBudget（ページ送りと詰め方）、
  *   ExportAudit、ToolErrors

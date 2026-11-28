@@ -5,7 +5,7 @@
  * - 検索の欄の下限は画面の案件の一覧（`projectFilterSchema`）と同じ 2 文字、状態は同じ 12 値
  * - `z.preprocess` は使わない（操作の一覧の JSON Schema への変換を崩さないため）
  *
- * Requirements: 5.1, 5.2
+ * Requirements (claude-connector): 5.1, 5.2
  * Design: ProjectTools, ToolErrors（入力の検査）
  */
 

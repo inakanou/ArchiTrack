@@ -13,7 +13,7 @@
  * 後始末は表の全体を対象にするので、他の試験の行（2026 年の時刻）に触れないよう、この試験の行は 2020 年の時刻で作り、
  * 基準の時刻もその近くに置く。
  *
- * Requirements: 9.9
+ * Requirements (claude-connector): 9.9
  */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';

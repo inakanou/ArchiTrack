@@ -12,7 +12,7 @@
  * - 一覧に出す範囲（1.5）：description の末尾の「（範囲：読み取り）」「（範囲：書き込み）」と
  *   `annotations.readOnlyHint`（読み取りで true）。どちらも操作の範囲から決める
  *
- * Requirements: 1.5, 1.7, 2.2
+ * Requirements (claude-connector): 1.5, 1.7, 2.2
  * Design: McpServerFactory
  */
 

@@ -11,7 +11,7 @@
  * - 論理削除された案件は一覧にも詳細にも出ず、範囲外の案件の詳細は不在と同じ NOT_FOUND になる（5.3）
  * - 出力の記録の内容（種別・案件・返した件数と ID）が返り、共通の手順で外部アプリつきの記録になる（3.1）
  *
- * Requirements: 2.7, 5.1, 5.2, 5.3
+ * Requirements (claude-connector): 2.7, 5.1, 5.2, 5.3
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';

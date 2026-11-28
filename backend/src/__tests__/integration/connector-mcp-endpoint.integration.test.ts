@@ -427,7 +427,7 @@ describe('/mcp の窓口（タスク3.2）', () => {
   });
 
   describe('回数制限（要件1.3）', () => {
-    it('回数制限を有効にした環境で、上限を超えると 429 と待つ秒数を返す', async () => {
+    it('回数制限を有効にした環境で、上限を超えると操作を行わずに 429 と待つ秒数を返す', async () => {
       // 試験の環境（NODE_ENV=test）は制限を外すので、開発の環境で無効化を明示しない設定で載せる
       const limitedApp = mountOnNewApp(
         {
@@ -438,7 +438,8 @@ describe('/mcp の窓口（タスク3.2）', () => {
         },
         'development'
       );
-      const { target } = await connected(['read']);
+      // 書き込みの操作も呼べる接続にし、上限を超えた後に操作が行われないことを数え口で確かめる
+      const { userId, target } = await connected(['read', 'write']);
       const limitedTarget: McpTarget = { ...target, app: limitedApp };
 
       const first = await mcpCallToolRaw(limitedTarget, READ_TOOL, { value: '1' });
@@ -453,6 +454,17 @@ describe('/mcp の窓口（タスク3.2）', () => {
       expect(retryAfter).toBeGreaterThan(0);
       expect(retryAfter).toBeLessThanOrEqual(60);
       expect(limited.body).toEqual({ error: 'rate_limited', retryAfterSeconds: retryAfter });
+
+      // 上限を超えた後の書き込みの操作は 429 で止まり、操作の本体を呼ばない
+      const limitedWrite = await mcpCallToolRaw(limitedTarget, WRITE_TOOL);
+      expect(limitedWrite.status).toBe(429);
+      expect(writeCalls).toBe(0);
+
+      // 読み取りの操作の出力の記録は、上限の内の 2 回分だけで増えない
+      const exportLogs = await prisma.auditLog.findMany({
+        where: { actorId: userId, action: 'DATA_EXPORTED' },
+      });
+      expect(exportLogs).toHaveLength(2);
     });
   });
 });

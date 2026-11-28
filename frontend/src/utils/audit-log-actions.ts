@@ -217,7 +217,7 @@ export type ConnectorExportKind = keyof typeof CONNECTOR_EXPORT_KIND_LABELS;
 /**
  * 期限を固定した URL を発行する connector の出力の種別と、その期限（秒）
  *
- * 記録の metadata に期限の欄は無く、種別で期限が決まる（claude-connector design.md 636 行。記録の形は変えない）。
+ * 記録の metadata に期限の欄は無く、種別で期限が決まる（claude-connector design.md の「Connector / Tools」節の get_survey_photo_original_urls の項。記録の形は変えない）。
  * 監査ログの画面は、この種別の記録に期限を表示する（claude-connector 要件3.3。2026-11-28 の利用者の判断）。
  * 値は backend の ORIGINAL_URL_EXPIRES_IN_SECONDS（backend/src/connector/tools/site-survey-tools.ts。
  * 画面の写真の URL と同じ 900 秒。要件7.2）と同じにする。backend の値を変えるときはここも変える

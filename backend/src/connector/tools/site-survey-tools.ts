@@ -39,7 +39,7 @@
  *     URL は記録しない
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 3.3, 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 7.1, 7.2, 7.3, 7.4, 7.5
+ * Requirements (claude-connector): 3.3, 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 7.1, 7.2, 7.3, 7.4, 7.5
  * Design: SiteSurveyTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、AnnotationSummary、
  *   PhotoRenderer、ExportAudit
  */
