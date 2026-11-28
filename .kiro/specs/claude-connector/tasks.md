@@ -243,7 +243,7 @@
 
 - [ ] 6. 受領見積書の登録の操作
 
-- [ ] 6.1 受領見積書の登録の入力のスキーマを作る
+- [x] 6.1 受領見積書の登録の入力のスキーマを作る
   - connector の JSON 向けの入力で、受領見積書の欄・明細行・アップロード先の識別子・確認済みと日時を受ける。読取の確認の状態そのものは入力に持たない
   - 上限の値は既存の明細行と台帳の欄の定数を使い、前処理の変換を使わない
   - 操作の一覧に出す JSON Schema へ変換でき、画面の検査と同じ上限で同じ入力が拒まれることを単体の試験で確かめた状態になる
@@ -410,3 +410,4 @@
 - 3.3：frontend/nginx.conf に `location = /mcp`（4m・`Host $host`・JSON の 413）と `= /.well-known/oauth-protected-resource/mcp`（1k）を足した。nginx.conf はイメージに焼き込まれるので、試験の環境は frontend を `up -d --build --no-deps frontend` で作り直す。SSE は 1 件で閉じるので proxy_buffering は既定のまま（長く開く流れを足すなら off が要る）。E2E は e2e/specs/integration/connector-public-origin-proxy.spec.ts
 - 5.4：frontend/nginx.conf に `location ~ "^/connector-uploads/[0-9a-f-]{36}$"`（proxy_request_buffering off・11m・JSON の 413）を足した。受け口の早い拒否は `discardUnreadBody`（11MB・5 秒何も来ない・全体 30 秒で destroy。nginx の lingering の既定に合わせた）で読み捨ててから返す。socket.setTimeout(0) は呼ばない（keep-alive の待ちの上限が消えるため）。body-parser の誤りは req.complete で close と読み捨てを分ける。E2E の afterAll は docker exec で仮置きのファイルを消す（docker ps --filter publish=<API のポート>）
 - 5.5：後始末は upload-slot.service.ts の `purgeExpiredUploadSlots`（UploadSlotService.purgeExpired）と upload-cleanup.job.ts（`connector-upload-cleanup`、毎時 40 分）。消す前に条件つきで FAILED にしてから消す（claim・受け取りの完了との競合を防ぐ）。保存先が無ければ実行のはじめに投げる（Bull の再試行の後に Sentry）。1 行ずつファイルを消せなければ行を残して成功を返す。統合の試験は表の全体が対象なので 2020 年の時刻で行を作る
+- 6.1：`registerReceivedQuotationInputSchema` は received-quotation-tools.schemas.ts。変換をしないので、6.2 は同じファイルの 6.1 の節の冒頭の一覧の変換（空の文字の null 化・換算の組など）を行う。勧めは、検査を通った各行を画面の lineItemSchema.parse に通して変換を借りること。quantityRowKey などの文字の上限は文字の数（符号位置）で数える（2026-11-28 の利用者の判断。requirements 17・214 を直した）。ID は画面と同じ版 1〜5 の UUID。uploadSlotId は大文字も受けるが、SLOT_ID_PATTERN は小文字だけなので、6.3 で見つからない扱いになる（発行は小文字なので実害は無い）
