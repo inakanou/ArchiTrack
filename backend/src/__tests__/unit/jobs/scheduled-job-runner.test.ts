@@ -99,6 +99,16 @@ vi.mock('../../../jobs/external-app-maintenance.job.js', () => ({
   createExternalAppMaintenanceRun: (prisma: unknown) => createExternalAppMaintenanceRunMock(prisma),
 }));
 
+const connectorUploadCleanupRunMock = vi.fn();
+const createConnectorUploadCleanupRunMock = vi.fn(
+  (_prisma: unknown) => connectorUploadCleanupRunMock
+);
+vi.mock('../../../connector/upload/upload-cleanup.job.js', () => ({
+  CONNECTOR_UPLOAD_CLEANUP_JOB_NAME: 'connector-upload-cleanup',
+  CONNECTOR_UPLOAD_CLEANUP_CRON: '40 * * * *',
+  createConnectorUploadCleanupRun: (prisma: unknown) => createConnectorUploadCleanupRunMock(prisma),
+}));
+
 import {
   ScheduledJobRunner,
   createScheduledJobDefinitions,
@@ -409,6 +419,7 @@ describe('createScheduledJobDefinitions', () => {
       { name: 'soft-deleted-project-purge', cron: '30 3 * * *' },
       { name: 'soft-deleted-trading-partner-erase', cron: '45 3 * * *' },
       { name: 'external-app-maintenance', cron: '20 * * * *' },
+      { name: 'connector-upload-cleanup', cron: '40 * * * *' },
     ]);
     await expect(jobs[0]?.run()).resolves.toEqual({ invitationTokensCleared: 1 });
     expect(cleanupExpiredTokensMock).toHaveBeenCalledWith(prisma);
@@ -524,6 +535,34 @@ describe('createScheduledJobDefinitions', () => {
     expect(job?.cron).toBe('20 * * * *');
     expect(createExternalAppMaintenanceRunMock).toHaveBeenCalledWith(prisma);
     await expect(job?.run()).resolves.toEqual(runResult);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-9.9
+   */
+  it('connector-upload-cleanup を毎時 40 分（Asia/Tokyo）に登録し、処理は使われなかったアップロード先の後始末を呼ぶ', async () => {
+    const prisma = {} as PrismaClient;
+    const runResult = { removedRows: 2, removedFiles: 1, failedRows: 0 };
+    connectorUploadCleanupRunMock.mockResolvedValue(runResult);
+
+    const jobs = createScheduledJobDefinitions(prisma);
+    const job = jobs.find(({ name }) => name === 'connector-upload-cleanup');
+
+    expect(job?.cron).toBe('40 * * * *');
+    expect(createConnectorUploadCleanupRunMock).toHaveBeenCalledWith(prisma);
+    await expect(job?.run()).resolves.toEqual(runResult);
+
+    // 実行基盤が Asia/Tokyo の毎時 40 分の繰り返しジョブとして登録する
+    const fake = fakeQueue();
+    await new ScheduledJobRunner(() => fake.queue, jobs, modeOf('production')).start();
+    expect(fake.add).toHaveBeenCalledWith(
+      'connector-upload-cleanup',
+      {},
+      expect.objectContaining({
+        jobId: 'connector-upload-cleanup',
+        repeat: { cron: '40 * * * *', tz: 'Asia/Tokyo' },
+      })
+    );
   });
 });
 

@@ -13,16 +13,17 @@
  *   発行済みかつ期限の前の行だけを条件つきの更新で受け取り中にする（1 回限り）。そのあと読み切った本文の SHA-256 を求めて
  *   仮置きに保存し、上げ済みにする。途中で失敗したら発行済みに戻さず失敗にする
  *
- * 後始末（purgeExpired）はタスク 5.5 が足す。
+ * - 後始末（purgeExpired。タスク 5.5）：発行から 1 時間を過ぎた行と仮置きのファイルを消す。使用中から 5 分の間の行（登録の途中）は
+ *   次の回に回す。定期処理（upload-cleanup.job.ts）が毎時 40 分に呼ぶ
  * 判定（閲覧範囲と見積依頼の編集の権限）は操作の側（create_upload_slot・register_received_quotation）が行う。
  *
- * Requirements: 3.3, 9.2, 9.3, 9.4, 9.5, 9.6, 9.10, 10.3
- * Design: Connector / Upload > UploadSlotService
+ * Requirements: 3.3, 9.2, 9.3, 9.4, 9.5, 9.6, 9.9, 9.10, 10.3
+ * Design: Connector / Upload > UploadSlotService, UploadCleanupJob
  */
 
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import type { Logger } from 'pino';
-import type { PrismaClient } from '../../generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type { IAuditLogService } from '../../types/audit-log.types.js';
 import type { StorageProvider } from '../../storage/storage-provider.interface.js';
 import type { Result } from '../../types/result.js';
@@ -52,6 +53,15 @@ export const UPLOAD_SLOT_FILE_NAME_MAX_LENGTH = 255;
 
 /** 受け口の経路の接頭辞。URL は `${publicOrigin}${UPLOAD_ROUTE_PREFIX}/${slotId}` */
 export const UPLOAD_ROUTE_PREFIX = '/connector-uploads';
+
+/** 発行から後始末の対象になるまで（1 時間。要件9.9） */
+export const UPLOAD_SLOT_RETENTION_MS = 60 * 60 * 1000;
+
+/** 使用中にしてから後始末の対象にしない間（5 分。登録の途中で消さない） */
+export const UPLOAD_SLOT_CLAIM_GRACE_MS = 5 * 60 * 1000;
+
+/** 後始末が 1 回の問い合わせで読む行の件数 */
+export const UPLOAD_SLOT_PURGE_BATCH_SIZE = 100;
 
 /** トークンの乱数のバイト数（256 ビット） */
 const TOKEN_BYTES = 32;
@@ -150,6 +160,112 @@ export interface UploadSlotServiceDeps {
   /** ConnectorConfig の公開の origin（本番と staging では https が設定の解決で保証される。9.3） */
   readonly publicOrigin: string;
   readonly logger?: Pick<Logger, 'error' | 'warn'>;
+}
+
+/** 後始末の結果 */
+export interface PurgeExpiredResult {
+  /** 消した行の数 */
+  readonly removedRows: number;
+  /** 格納先のある行について、仮置きのファイルを消した数（既に無かったものを含む） */
+  readonly removedFiles: number;
+  /** 仮置きのファイルを消せずに残した行の数（次の回に消す） */
+  readonly failedRows: number;
+}
+
+export interface PurgeExpiredDeps {
+  readonly prisma: PrismaClient;
+  readonly storage: Pick<UploadSlotStorage, 'delete'>;
+  readonly logger?: Pick<Logger, 'error'>;
+  readonly batchSize?: number;
+}
+
+/**
+ * 後始末の対象の条件：発行から 1 時間を過ぎ、使用中から 5 分の間（登録の途中）でないもの
+ */
+function purgeableWhere(now: Date): Prisma.ConnectorUploadSlotWhereInput {
+  const claimGraceStart = new Date(now.getTime() - UPLOAD_SLOT_CLAIM_GRACE_MS);
+  return {
+    issuedAt: { lt: new Date(now.getTime() - UPLOAD_SLOT_RETENTION_MS) },
+    OR: [
+      { status: { not: 'CLAIMED' } },
+      { claimedAt: null },
+      { claimedAt: { lt: claimGraceStart } },
+    ],
+  };
+}
+
+/**
+ * 発行から 1 時間を過ぎた行と仮置きのファイルを消す（9.9）。使用中から 5 分の間の行は次の回に回す。
+ *
+ * 1 行ずつ次の順で行う。何度呼んでも結果は変わらず、途中で止まっても次の回に残りを消す
+ * 1. 条件つきの更新で失敗にする（その後の使用・受け取りの完了を通さない。条件に合わなくなっていれば飛ばす）
+ * 2. 仮置きのファイルを消す（既に無ければ正常）。消せなければ行を残して記録し、次の回に回す
+ * 3. 行を消す
+ *
+ * @param deps - データベースと仮置きの保存先
+ * @param now - 期限の判定の基準の時刻
+ */
+export async function purgeExpiredUploadSlots(
+  deps: PurgeExpiredDeps,
+  now: Date
+): Promise<PurgeExpiredResult> {
+  const log = deps.logger ?? logger;
+  const batchSize = deps.batchSize ?? UPLOAD_SLOT_PURGE_BATCH_SIZE;
+  const where = purgeableWhere(now);
+  let removedRows = 0;
+  let removedFiles = 0;
+  let failedRows = 0;
+  let afterId: string | null = null;
+
+  for (;;) {
+    const batch: Array<{ id: string; storageKey: string | null }> =
+      await deps.prisma.connectorUploadSlot.findMany({
+        where: afterId === null ? where : { AND: [where, { id: { gt: afterId } }] },
+        select: { id: true, storageKey: true },
+        orderBy: { id: 'asc' },
+        take: batchSize,
+      });
+    if (batch.length === 0) {
+      break;
+    }
+    afterId = batch[batch.length - 1]?.id ?? afterId;
+
+    for (const slot of batch) {
+      const { count } = await deps.prisma.connectorUploadSlot.updateMany({
+        where: { AND: [where, { id: slot.id }] },
+        data: { status: 'FAILED' },
+      });
+      if (count === 0) {
+        // 読んだ後に使用中になった（登録の途中）か、先に消された
+        continue;
+      }
+
+      const keys = new Set([stagingKeyOf(slot.id), slot.storageKey ?? stagingKeyOf(slot.id)]);
+      try {
+        for (const key of keys) {
+          await deps.storage.delete(key);
+        }
+      } catch (err) {
+        failedRows += 1;
+        log.error({ err, slotId: slot.id }, 'Failed to delete connector upload staging file');
+        continue;
+      }
+      if (slot.storageKey !== null) {
+        removedFiles += 1;
+      }
+
+      const deleted = await deps.prisma.connectorUploadSlot.deleteMany({
+        where: { id: slot.id },
+      });
+      removedRows += deleted.count;
+    }
+
+    if (batch.length < batchSize) {
+      break;
+    }
+  }
+
+  return { removedRows, removedFiles, failedRows };
 }
 
 /** 使えないアップロード先のエラー。どの理由でも同じ文にする（別の利用者の識別子を存在しないものと同じにする。9.10） */
@@ -439,6 +555,16 @@ export class UploadSlotService {
       where: { id: slotId, status: 'CLAIMED' },
       data: { status: 'UPLOADED', claimedAt: null },
     });
+  }
+
+  /**
+   * 発行から 1 時間を過ぎた行と仮置きのファイルを消す（9.9）。詳細は purgeExpiredUploadSlots
+   */
+  async purgeExpired(now: Date): Promise<PurgeExpiredResult> {
+    return purgeExpiredUploadSlots(
+      { prisma: this.prisma, storage: this.storage, logger: this.logger },
+      now
+    );
   }
 
   /**

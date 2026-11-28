@@ -234,7 +234,7 @@
   - _Depends: 3.3, 5.3_
   - _Requirements: 9.4, 9.6_
 
-- [ ] 5.5 使われなかったアップロード先の後始末を定期処理に足す
+- [x] 5.5 使われなかったアップロード先の後始末を定期処理に足す
   - 発行から 1 時間を過ぎた行と仮置きのファイルを毎時 40 分に消す。登録の途中の行（使用中から 5 分の間）は次の回に回す
   - 定期処理の一覧に後始末の処理が毎時 40 分（Asia/Tokyo）で入っていることを単体の試験で確かめる
   - 時刻を進めて処理の関数を直接呼び、1 時間を過ぎたものが消え、登録の途中のものが残り、2 度呼んでも安全なことを統合の試験で確かめた状態になる
@@ -409,3 +409,4 @@
 - 5.3：受け口は backend/src/connector/upload/upload.routes.ts の `mountUploadRoutes`。ConnectorDeps に必須の `upload: {uploadSlotService, rateLimit}` を足した（試験の手助けは connector-mcp-client.ts の `createConnectorUploadDeps`）。順は 回数制限 → beginReceive（本文を読む前）→ 経路だけの express.raw（inflate:false）→ completeReceive。本文を読み切る前の拒否と 500 は Connection: close を付けず、上限つきで読み捨ててから keep-alive で返す（5.4 で直した。close で返すと読み残しで RST になり nginx が 502 にする）。401 はトークンが無いときだけで、違うトークンや知らない識別子は同じ 404。空の本文と gzip（400）は今は受ける・拒むままで、要件の外。受け口の試験はファイルの中だけで logger を本物に戻し、pino の出力先を見る
 - 3.3：frontend/nginx.conf に `location = /mcp`（4m・`Host $host`・JSON の 413）と `= /.well-known/oauth-protected-resource/mcp`（1k）を足した。nginx.conf はイメージに焼き込まれるので、試験の環境は frontend を `up -d --build --no-deps frontend` で作り直す。SSE は 1 件で閉じるので proxy_buffering は既定のまま（長く開く流れを足すなら off が要る）。E2E は e2e/specs/integration/connector-public-origin-proxy.spec.ts
 - 5.4：frontend/nginx.conf に `location ~ "^/connector-uploads/[0-9a-f-]{36}$"`（proxy_request_buffering off・11m・JSON の 413）を足した。受け口の早い拒否は `discardUnreadBody`（11MB・5 秒何も来ない・全体 30 秒で destroy。nginx の lingering の既定に合わせた）で読み捨ててから返す。socket.setTimeout(0) は呼ばない（keep-alive の待ちの上限が消えるため）。body-parser の誤りは req.complete で close と読み捨てを分ける。E2E の afterAll は docker exec で仮置きのファイルを消す（docker ps --filter publish=<API のポート>）
+- 5.5：後始末は upload-slot.service.ts の `purgeExpiredUploadSlots`（UploadSlotService.purgeExpired）と upload-cleanup.job.ts（`connector-upload-cleanup`、毎時 40 分）。消す前に条件つきで FAILED にしてから消す（claim・受け取りの完了との競合を防ぐ）。保存先が無ければ実行のはじめに投げる（Bull の再試行の後に Sentry）。1 行ずつファイルを消せなければ行を残して成功を返す。統合の試験は表の全体が対象なので 2020 年の時刻で行を作る

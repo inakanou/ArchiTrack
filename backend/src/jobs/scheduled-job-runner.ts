@@ -1,5 +1,6 @@
 /**
- * 定期処理の実行基盤（user-authentication 要件36.8、37.4、37.8、41.1、41.2、41.6、43.9、45.3、48.2、48.3、50.6）
+ * 定期処理の実行基盤（user-authentication 要件36.8、37.4、37.8、41.1、41.2、41.6、43.9、45.3、48.2、48.3、50.6、
+ * claude-connector 要件9.9）
  *
  * キャッシュ基盤と同じ REDIS_URL で接続するキュー `scheduled-jobs` に、Bull の繰り返しジョブ
  * （`repeat`、cron は Asia/Tokyo）として定期処理を登録し、同じキューで実行する。
@@ -58,6 +59,11 @@ import {
   EXTERNAL_APP_MAINTENANCE_JOB_NAME,
   createExternalAppMaintenanceRun,
 } from './external-app-maintenance.job.js';
+import {
+  CONNECTOR_UPLOAD_CLEANUP_CRON,
+  CONNECTOR_UPLOAD_CLEANUP_JOB_NAME,
+  createConnectorUploadCleanupRun,
+} from '../connector/upload/upload-cleanup.job.js';
 
 /** 定期処理のキューの名前（Redis のキーは `bull:scheduled-jobs:*`） */
 export const SCHEDULED_JOBS_QUEUE_NAME = 'scheduled-jobs';
@@ -132,6 +138,11 @@ export function createScheduledJobDefinitions(prisma: PrismaClient): ScheduledJo
       name: EXTERNAL_APP_MAINTENANCE_JOB_NAME,
       cron: EXTERNAL_APP_MAINTENANCE_CRON,
       run: createExternalAppMaintenanceRun(prisma),
+    },
+    {
+      name: CONNECTOR_UPLOAD_CLEANUP_JOB_NAME,
+      cron: CONNECTOR_UPLOAD_CLEANUP_CRON,
+      run: createConnectorUploadCleanupRun(prisma),
     },
   ];
 }
