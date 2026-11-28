@@ -21,161 +21,38 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import http from 'node:http';
-import { API_BASE_URL, FRONTEND_BASE_URL } from '../../config';
 import { getPrismaClient } from '../../fixtures/database';
+import {
+  CONNECTOR_UPLOAD_PATH_PREFIX as UPLOAD_PATH_PREFIX,
+  createUploadSlotFixture,
+  removeStagedUploadFiles,
+  sendToPublicOrigin as send,
+  singleHeader as header,
+  type UploadSlotFixture,
+} from '../../helpers/connector-mcp';
 import {
   expectSecurityHeaders,
   expectServerWithoutVersion,
-  headerValues,
-  type HeaderEntry,
 } from '../../helpers/frontend-security-headers';
 import { TEST_USERS } from '../../helpers/test-users';
-
-const APP_ORIGIN = new URL(FRONTEND_BASE_URL).origin;
-const UPLOAD_PATH_PREFIX = '/connector-uploads';
 
 /** 受け口の上限（backend の UPLOAD_SLOT_MAX_BYTES。受領見積書の画面と同じ 10MB） */
 const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 /** nginx の受け口の本文の上限（`client_max_body_size 11m`） */
 const PROXY_BODY_LIMIT_BYTES = 11 * 1024 * 1024;
 
-/** 試験の環境の外部アプリ（docker-compose.test.yml の OAUTH_ALLOWED_CLIENTS） */
-const TEST_CLIENT_ID = 'architrack-test-client';
 const CONTENT_TYPE = 'application/pdf';
-const PURPOSE = 'received_quotation_original';
-/** 発行のサービスと同じ期限（5 分） */
-const SLOT_TTL_MS = 5 * 60 * 1000;
-/**
- * backend のコンテナの中の仮置きの場所（docker-compose.test.yml・docker-compose.ci.yml の LOCAL_STORAGE_PATH と、
- * UploadSlotService の stagingKeyOf の `connector-uploads/<slotId>`）。保存先は tmpfs（RAM）なので後片付けで消す
- */
-const STAGING_DIR_IN_BACKEND = '/app/storage/connector-uploads';
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-/**
- * この試験が上げた仮置きのファイルを、backend のコンテナの中で消す。
- * コンテナは API_BASE_URL のポートを公開しているもの（試験の環境は architrack-backend-test、CI は architrack-backend）。
- * 見つからない・消せないときは失敗させる（溜まり続けるのを黙って見逃さない）
- */
-function removeStagedFiles(slotIds: readonly string[]): void {
-  if (slotIds.length === 0) return;
-  const port = new URL(API_BASE_URL).port || '80';
-  const containers = execFileSync(
-    'docker',
-    ['ps', '--filter', `publish=${port}`, '--format', '{{.Names}}'],
-    { encoding: 'utf8' }
-  )
-    .split('\n')
-    .map((name) => name.trim())
-    .filter((name) => name !== '');
-  if (containers.length !== 1) {
-    throw new Error(
-      `ポート ${port} を公開する backend のコンテナが 1 つに定まりません: ${JSON.stringify(containers)}`
-    );
-  }
-  const paths = slotIds.map((slotId) => {
-    if (!UUID_PATTERN.test(slotId)) {
-      throw new Error(`アップロード先の識別子の形が違います: ${slotId}`);
-    }
-    return `${STAGING_DIR_IN_BACKEND}/${slotId}`;
-  });
-  execFileSync('docker', ['exec', containers[0]!, 'rm', '-f', '--', ...paths]);
-}
-
-interface RawResponse {
-  status: number;
-  headers: HeaderEntry[];
-  body: string;
-}
-
-/**
- * パスを正規化せずに画面の配信元へ送り、遷移を追わずに応答を返す。本文は Content-Length を付けて送る。
- * nginx の 413 は本文を読み切る前に応答して接続を閉じうるので、応答を受けた後の送信側の誤り（EPIPE・ECONNRESET）は
- * 応答の観測の妨げにしない（backend の本文を読む前の拒否は、残りの本文を読み捨てて接続を閉じない）
- */
-function send(
-  method: string,
-  path: string,
-  options: { headers?: Record<string, string>; body?: Buffer } = {}
-): Promise<RawResponse> {
-  const origin = new URL(APP_ORIGIN);
-  return new Promise((resolve, reject) => {
-    let responded = false;
-    const request = http.request(
-      {
-        hostname: origin.hostname,
-        port: origin.port,
-        method,
-        path,
-        headers:
-          options.body === undefined
-            ? options.headers
-            : { ...options.headers, 'Content-Length': String(options.body.length) },
-      },
-      (response) => {
-        responded = true;
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('error', reject);
-        response.on('end', () => {
-          const headers: HeaderEntry[] = [];
-          for (let i = 0; i < response.rawHeaders.length; i += 2) {
-            headers.push({ name: response.rawHeaders[i]!, value: response.rawHeaders[i + 1]! });
-          }
-          resolve({
-            status: response.statusCode ?? 0,
-            headers,
-            body: Buffer.concat(chunks).toString('utf8'),
-          });
-        });
-      }
-    );
-    request.on('error', (error) => {
-      if (!responded) reject(error);
-    });
-    request.end(options.body);
-  });
-}
-
-function header(response: RawResponse, name: string): string {
-  const values = headerValues(response.headers, name);
-  expect(values, `${name} が一つある`).toHaveLength(1);
-  return values[0]!;
-}
-
-interface PreparedSlot {
-  slotId: string;
-  token: string;
-  path: string;
-}
 
 let projectId: string;
 let userId: string;
 const createdSlotIds: string[] = [];
 
 /** 発行のサービスと同じ形のアップロード先を DB に用意する（トークンは SHA-256 だけを残す） */
-async function prepareSlot(): Promise<PreparedSlot> {
-  const token = randomBytes(32).toString('base64url');
-  const issuedAt = new Date();
-  const slot = await getPrismaClient().connectorUploadSlot.create({
-    data: {
-      tokenHash: createHash('sha256').update(token).digest('hex'),
-      userId,
-      clientId: TEST_CLIENT_ID,
-      projectId,
-      purpose: PURPOSE,
-      fileName: 'quotation.pdf',
-      contentType: CONTENT_TYPE,
-      issuedAt,
-      expiresAt: new Date(issuedAt.getTime() + SLOT_TTL_MS),
-    },
-    select: { id: true },
-  });
-  createdSlotIds.push(slot.id);
-  return { slotId: slot.id, token, path: `${UPLOAD_PATH_PREFIX}/${slot.id}` };
+async function prepareSlot(): Promise<UploadSlotFixture> {
+  const slot = await createUploadSlotFixture({ userId, projectId, contentType: CONTENT_TYPE });
+  createdSlotIds.push(slot.slotId);
+  return slot;
 }
 
 async function slotState(slotId: string) {
@@ -185,7 +62,7 @@ async function slotState(slotId: string) {
   });
 }
 
-function uploadHeaders(slot: PreparedSlot): Record<string, string> {
+function uploadHeaders(slot: UploadSlotFixture): Record<string, string> {
   return { Authorization: `Bearer ${slot.token}`, 'Content-Type': CONTENT_TYPE };
 }
 
@@ -221,7 +98,7 @@ test.describe('公開オリジンから connector のアップロードの受け
   test.afterAll(async () => {
     const prisma = getPrismaClient();
     // 上げた仮置きのファイルも消す（行だけを消すと、試験の環境の tmpfs に溜まり続ける）
-    removeStagedFiles(createdSlotIds);
+    removeStagedUploadFiles(createdSlotIds);
     await prisma.connectorUploadSlot.deleteMany({ where: { id: { in: createdSlotIds } } });
     if (projectId) {
       await prisma.project.delete({ where: { id: projectId } });

@@ -301,7 +301,7 @@
   - _Depends: 5.3, 7_
   - _Requirements: 2.1, 2.3, 2.4, 2.5, 3.1, 3.4, 3.5, 3.6, 4.5_
 
-- [ ] 9.2 E2E の手助けを作り、接続と窓口を E2E で確かめる
+- [x] 9.2 E2E の手助けを作り、接続と窓口を E2E で確かめる
   - 既存の同意の流れの手助けの上に、/mcp へ JSON-RPC を送る呼び出しと、アップロードの受け口へ PUT する呼び出しを載せる
   - 保護されたリソースの情報、トークンなし・不正なトークン・画面用のトークン・連携中のアプリの画面で取り消した後のトークンの 401、操作の一覧と範囲の表示、受領見積書の更新・削除の操作が無いことを確かめる
   - 4 種の権限（案件と現場調査の閲覧、見積依頼の閲覧、見積依頼の編集、見積の編集）のそれぞれについて、外した利用者で対応する操作が拒否されることと、権限を外した直後の次の操作が拒否されることを確かめる
@@ -417,3 +417,4 @@
 - 7：操作の表は backend/src/connector/tools/connector-tools.ts の `createConnectorTools(deps)`（design の TOOL_DEFINITIONS を、依存を受ける関数にした。読み取り 9 件・書き込み 2 件の順）。app.ts で組み、UploadSlotService は 1 つのインスタンスを tools と upload に渡す。ReceivedQuotationService は `createLazyReceivedQuotationService` で呼ぶたびに保存先を解決する。ConnectorGuard は起動時に `getSharedConnectorGuard()` で 1 回作る（要求ごとの状態は持たない）
 - 8：監査ログの経路は `createAuditLogRoutes({resolveExternalAppName})`（audit-log.routes.ts）。一覧（GET /）だけで metadata.externalAppName を添え、/export には添えない。識別子は externalClientId、無ければ clientId。frontend の AuditLogAction には RECEIVED_QUOTATION_* など業務の種別の表示名が無く、画面の種別の欄はコードのまま出る（既存の欠け。別の課題として申し送り）
 - 9.1：/mcp の全体の統合の試験は connector-mcp-full-flow.integration.test.ts（11 の操作 × 4 つの場合 × 2 つの接続、急増の検知、失敗の注入、要求の数）。試験のデータと clientId は流すたびの RUN の印を持つ（同じファイルを並行して流すと、固定の clientId では先に終わった方の後片付けがもう一方のトークンを 401 にした）。急増の検知は setSharedSecurityAnomalyMonitor で閾値と通知の受け手だけを差し替える
+- 9.2：E2E の手助けは e2e/helpers/connector-mcp.ts（postMcp・mcpListTools・mcpCallTool(Raw)・toolResultJson・putConnectorUpload・createUploadSlotFixture・removeStagedUploadFiles。トークンは oauth-consent-flow の connectViaConsent）。9.3〜9.7 はこれを使う。権限と閲覧範囲の変更は画面の API（ロールの権限の付け外し・PUT /api/projects/:id）で行い、キャッシュはその API が消す。管理者は担当者に指定できない。期限切れのトークンは OAuthStoreRecord の expires_at と本文の exp の両方を過去にする。3.3 の spec の手元の send はまだ手助けにまとめていない
