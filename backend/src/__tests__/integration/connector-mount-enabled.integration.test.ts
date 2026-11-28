@@ -19,6 +19,7 @@ import { ConnectorConfigError } from '../../connector/connector-config.js';
 import { mountConnector } from '../../connector/mount-connector.js';
 import getPrismaClient from '../../db.js';
 import { mountExternalAppOAuth, type MountedExternalAppOAuth } from '../../oauth/provider.js';
+import { createConnectorUploadDeps } from './connector-mcp-client.js';
 
 const ISSUER = 'http://localhost:5174';
 const RESOURCE = `${ISSUER}/mcp`;
@@ -130,6 +131,7 @@ describe('connector の載せ方（外部アプリの設定あり）', () => {
           nodeEnv: 'production',
           tools: [],
           prisma: getPrismaClient(),
+          upload: createConnectorUploadDeps(getPrismaClient(), ISSUER),
         })
       ).toThrow(ConnectorConfigError);
       const response = await request(target).get(PRM_PATH);
@@ -142,6 +144,7 @@ describe('connector の載せ方（外部アプリの設定あり）', () => {
           nodeEnv: undefined,
           tools: [],
           prisma: getPrismaClient(),
+          upload: createConnectorUploadDeps(getPrismaClient(), ISSUER),
         })
       ).toThrow(ConnectorConfigError);
     });
@@ -149,7 +152,12 @@ describe('connector の載せ方（外部アプリの設定あり）', () => {
     it('試験の環境（NODE_ENV=test）では http の資源の URL でも載る', async () => {
       const target = express();
 
-      mountConnector(target, mounted, { nodeEnv: 'test', tools: [], prisma: getPrismaClient() });
+      mountConnector(target, mounted, {
+        nodeEnv: 'test',
+        tools: [],
+        prisma: getPrismaClient(),
+        upload: createConnectorUploadDeps(getPrismaClient(), ISSUER),
+      });
 
       const response = await request(target).get(PRM_PATH);
       expect(response.status).toBe(200);

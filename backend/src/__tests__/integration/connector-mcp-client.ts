@@ -15,8 +15,15 @@ import { createHash, randomBytes, randomUUID } from 'crypto';
 import type { Express } from 'express';
 import { authenticator } from 'otplib';
 import request from 'supertest';
+import type { ConnectorDeps } from '../../connector/mount-connector.js';
+import {
+  UploadSlotService,
+  createLazyUploadSlotStorage,
+} from '../../connector/upload/upload-slot.service.js';
 import type { PrismaClient } from '../../generated/prisma/client.js';
 import redis from '../../redis.js';
+import { AuditLogService } from '../../services/audit-log.service.js';
+import { getStorageProvider } from '../../storage/index.js';
 import { deleteAuditLogsWithArchivePermission } from '../../utils/audit-log-archive-permission.js';
 import { createTestUser } from './test-user-factory.js';
 
@@ -448,4 +455,27 @@ export async function cleanupConnectorTestData(
       await client.del(...own);
     }
   } while (cursor !== '0');
+}
+
+/**
+ * `mountConnector` に渡すアップロードの受け口の部品（受け口を確かめない試験の既定）。
+ * ファイルの保存先はアプリと同じもの（試験の環境は LOCAL_STORAGE_PATH）を要求のたびに解決し、
+ * 回数制限は実行環境の判定（試験の環境では外れる）と共有の Redis で組み立てる
+ *
+ * @param prisma - Prisma クライアント
+ * @param publicOrigin - アップロード先の URL を作る公開の origin
+ */
+export function createConnectorUploadDeps(
+  prisma: PrismaClient,
+  publicOrigin: string
+): ConnectorDeps['upload'] {
+  return {
+    uploadSlotService: new UploadSlotService({
+      prisma,
+      storage: createLazyUploadSlotStorage(getStorageProvider),
+      auditLogService: new AuditLogService({ prisma }),
+      publicOrigin,
+    }),
+    rateLimit: {},
+  };
 }

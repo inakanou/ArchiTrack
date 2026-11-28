@@ -217,7 +217,7 @@
   - _Boundary: UploadTools_
   - _Requirements: 9.1, 9.8_
 
-- [ ] 5.3 アップロードの受け口の経路と受け取りを作る
+- [x] 5.3 アップロードの受け口の経路と受け取りを作る
   - 送信元 IP ごとの回数制限（既存の Redis の部品と送信元の解決を使う）・トークン・大きさの申告・種類・状態の変更を、本文を読む前に確かめる
   - 回数制限は、既存の回数制限と同じく開発と試験の環境の無効化の設定に従う（E2E は同じ送信元から続けて送るため）。統合の試験では有効にして 429 を確かめる。本番では無効にできない
   - そのあと本文を 10MB まで読み、ArchiTrack が計算した SHA-256 と大きさを返して上げ済みにする。読み出しの経路は置かない
@@ -406,3 +406,4 @@
 - 4.6：`createReceivedQuotationTools(deps)` は received-quotation-tools.ts にあり、7 で `{guard, receivedQuotationService}` を渡す。6.x の register_received_quotation も同じファイルに足す。一覧は Service が全件を返すので、操作の側で submittedAt desc → id asc に並べてから切る（design 485）。明細行は sortOrder → id。一覧の欄には、要件の欄に加えて name・estimateRequestId・readingConfirmedAt・total を返す
 - 5.1：UploadSlotService は backend/src/connector/upload/upload-slot.service.ts。issue は Result を返し、IssuedUploadSlot に token を持つ（5.2 が 1 回だけ返す）。claim は仮置きのファイルが無ければ CLAIMED から FAILED にする（design の図に無い遷移。FAILED の行は 5.5 が普通に消す）。storage は今 Pick<get|delete> で、5.3 で upload を足す。publicOrigin は connectorConfig.publicOrigin を渡す。consume は claim が成功したときだけ呼ぶ。backend の `npm run lint` の glob は引用されておらず深いファイルを拾わないので、新しいファイルはパスを明示して lint する
 - 5.2：create_upload_slot は `createUploadTools({guard, uploadSlotService})`（backend/src/connector/tools/upload-tools.ts）で、7 で `new UploadSlotService({prisma, storage, auditLogService, publicOrigin: connectorConfig.publicOrigin})` を渡す。contentType は schemas/received-quotation.schema.ts の `as const` の ALLOWED_MIME_TYPES で z.enum にした（サービスの定数と同じ値であることを単体の試験で確かめる）。トークンは data.uploadToken に 1 回だけ出す。tools/list に enum が出るかは 7 で確かめる
+- 5.3：受け口は backend/src/connector/upload/upload.routes.ts の `mountUploadRoutes`。ConnectorDeps に必須の `upload: {uploadSlotService, rateLimit}` を足した（試験の手助けは connector-mcp-client.ts の `createConnectorUploadDeps`）。順は 回数制限 → beginReceive（本文を読む前）→ 経路だけの express.raw（inflate:false）→ completeReceive。本文を読み切る前の拒否と 500 は Connection: close を付ける。401 はトークンが無いときだけで、違うトークンや知らない識別子は同じ 404。空の本文と gzip（400）は今は受ける・拒むままで、要件の外。受け口の試験はファイルの中だけで logger を本物に戻し、pino の出力先を見る

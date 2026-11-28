@@ -9,10 +9,14 @@
  * - 戻し（release）：登録が失敗したら使用中を上げ済みに戻す（同じ識別子でやり直せる）
  * - 使用済み（consume）：登録が成功したら使用済みにして仮置きを消す。行が先に消されていても正常として扱う
  *
- * 受け取り（beginReceive・completeReceive）はタスク 5.3、後始末（purgeExpired）はタスク 5.5 が足す。
+ * - 受け取り（beginReceive・completeReceive・abortReceive。タスク 5.3）：本文を読む前に、トークン・大きさの申告・種類を照合し、
+ *   発行済みかつ期限の前の行だけを条件つきの更新で受け取り中にする（1 回限り）。そのあと読み切った本文の SHA-256 を求めて
+ *   仮置きに保存し、上げ済みにする。途中で失敗したら発行済みに戻さず失敗にする
+ *
+ * 後始末（purgeExpired）はタスク 5.5 が足す。
  * 判定（閲覧範囲と見積依頼の編集の権限）は操作の側（create_upload_slot・register_received_quotation）が行う。
  *
- * Requirements: 3.3, 9.2, 9.3, 9.6, 9.10, 10.3
+ * Requirements: 3.3, 9.2, 9.3, 9.4, 9.5, 9.6, 9.10, 10.3
  * Design: Connector / Upload > UploadSlotService
  */
 
@@ -25,6 +29,7 @@ import type { Result } from '../../types/result.js';
 import {
   ALLOWED_MIME_TYPES,
   MAX_FILE_SIZE,
+  computeOriginalFingerprint,
   type FileInfo,
 } from '../../services/received-quotation.service.js';
 import logger from '../../utils/logger.js';
@@ -53,6 +58,35 @@ const TOKEN_BYTES = 32;
 
 /** 発行の監査の対象の種類（対象は案件） */
 const ISSUE_AUDIT_TARGET_TYPE = 'Project';
+
+/** アップロード先の識別子の形（発行は randomUUID）。形の違う識別子は照合せずに見つからないものとする */
+const SLOT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** アップロード先のサービスが使うファイルの保存先（仮置きの保存・取り出し・削除） */
+export type UploadSlotStorage = Pick<StorageProvider, 'upload' | 'get' | 'delete'>;
+
+/**
+ * 呼ぶたびに保存先を解決する保存先を作る（app.ts は起動の時点で保存先が未設定でも経路を載せられる）
+ *
+ * @param resolve - 保存先を返す関数（未設定なら null）
+ * @returns 未設定のまま使うと例外を投げる保存先
+ */
+export function createLazyUploadSlotStorage(
+  resolve: () => UploadSlotStorage | null
+): UploadSlotStorage {
+  const required = (): UploadSlotStorage => {
+    const storage = resolve();
+    if (storage === null) {
+      throw new Error('Storage provider is not configured. Check environment settings.');
+    }
+    return storage;
+  };
+  return {
+    upload: (key, data, options) => required().upload(key, data, options),
+    get: (key) => required().get(key),
+    delete: (key) => required().delete(key),
+  };
+}
 
 /** 仮置きのファイルの格納先 */
 export function stagingKeyOf(slotId: string): string {
@@ -88,9 +122,30 @@ export interface ClaimUploadSlotInput {
   readonly purpose: UploadPurpose;
 }
 
+/** 本文を読む前の照合の入力（受け口が要求の見出しから作る） */
+export interface BeginReceiveInput {
+  readonly slotId: string;
+  /** `Authorization: Bearer` のトークン（無い・Bearer でなければ null） */
+  readonly token: string | null;
+  /** `Content-Type` の種類（引数を除き小文字にしたもの。無ければ null） */
+  readonly contentType: string | null;
+  /** `Content-Length`（無ければ null） */
+  readonly contentLength: number | null;
+}
+
+/** 本文を読む前の照合の結果。通れば受け取り中になっている */
+export type BeginReceiveResult =
+  | { readonly ok: true; readonly slotId: string }
+  | { readonly ok: false; readonly status: 401 | 404 | 409 | 411 | 413 | 415 };
+
+/** 本文を読んだ後の受け取りの結果 */
+export type ReceiveResult =
+  | { readonly ok: true; readonly slotId: string; readonly sha256: string; readonly size: number }
+  | { readonly ok: false; readonly status: 400 | 413 };
+
 export interface UploadSlotServiceDeps {
   readonly prisma: PrismaClient;
-  readonly storage: Pick<StorageProvider, 'get' | 'delete'>;
+  readonly storage: UploadSlotStorage;
   readonly auditLogService: Pick<IAuditLogService, 'createLog'>;
   /** ConnectorConfig の公開の origin（本番と staging では https が設定の解決で保証される。9.3） */
   readonly publicOrigin: string;
@@ -124,7 +179,7 @@ function validateIssueInput(input: IssueUploadSlotInput): ConnectorError | null 
  */
 export class UploadSlotService {
   private readonly prisma: PrismaClient;
-  private readonly storage: Pick<StorageProvider, 'get' | 'delete'>;
+  private readonly storage: UploadSlotStorage;
   private readonly auditLogService: Pick<IAuditLogService, 'createLog'>;
   private readonly publicOrigin: string;
   private readonly logger: Pick<Logger, 'error' | 'warn'>;
@@ -201,6 +256,116 @@ export class UploadSlotService {
         maxBytes: UPLOAD_SLOT_MAX_BYTES,
       },
     };
+  }
+
+  /**
+   * 本文を読む前の照合（9.5, 9.6）。次の順に確かめ、通れば発行済みかつ期限の前の行だけを受け取り中にする（1 回限り）
+   * 1. トークンが無ければ 401
+   * 2. 識別子とトークンの SHA-256 が一致する行が無ければ 404（別のアップロード先のトークンも 404）
+   * 3. 大きさの申告が無ければ 411、上限を超えれば 413
+   * 4. 種類が発行の時と違えば 415
+   * 5. 発行済みかつ期限の前でなければ 409（使用済み・期限切れ・受け取り中・失敗）
+   *
+   * 1〜4 で拒んだときは行を変えない（同じアップロード先で正しく送り直せる）
+   */
+  async beginReceive(
+    input: BeginReceiveInput,
+    now: Date = new Date()
+  ): Promise<BeginReceiveResult> {
+    if (input.token === null || input.token === '') {
+      return { ok: false, status: 401 };
+    }
+    if (!SLOT_ID_PATTERN.test(input.slotId)) {
+      return { ok: false, status: 404 };
+    }
+    const slot = await this.prisma.connectorUploadSlot.findFirst({
+      where: { id: input.slotId, tokenHash: hashUploadToken(input.token) },
+      select: { contentType: true },
+    });
+    if (slot === null) {
+      return { ok: false, status: 404 };
+    }
+    if (input.contentLength === null) {
+      return { ok: false, status: 411 };
+    }
+    if (input.contentLength > UPLOAD_SLOT_MAX_BYTES) {
+      return { ok: false, status: 413 };
+    }
+    if (input.contentType !== slot.contentType) {
+      return { ok: false, status: 415 };
+    }
+    const { count } = await this.prisma.connectorUploadSlot.updateMany({
+      where: { id: input.slotId, status: 'ISSUED', expiresAt: { gt: now } },
+      data: { status: 'RECEIVING' },
+    });
+    if (count === 0) {
+      return { ok: false, status: 409 };
+    }
+    return { ok: true, slotId: input.slotId };
+  }
+
+  /**
+   * 読み切った本文を受け取る（9.4, 9.6）。上限を超える（413）・申告と違う（400）ときは保存せずに失敗にする。
+   * 受け取れたら SHA-256 を求めて仮置きに保存し、上げ済みにする。保存に失敗したら失敗にして例外を投げ直す
+   *
+   * @param slotId - `beginReceive` が受け取り中にしたアップロード先
+   * @param body - 読み切った本文
+   * @param declaredLength - 要求の `Content-Length`
+   */
+  async completeReceive(
+    slotId: string,
+    body: Buffer,
+    declaredLength: number
+  ): Promise<ReceiveResult> {
+    if (body.length > UPLOAD_SLOT_MAX_BYTES) {
+      await this.abortReceive(slotId);
+      return { ok: false, status: 413 };
+    }
+    if (body.length !== declaredLength) {
+      await this.abortReceive(slotId);
+      return { ok: false, status: 400 };
+    }
+
+    const sha256 = computeOriginalFingerprint(body);
+    const key = stagingKeyOf(slotId);
+    try {
+      await this.storage.upload(key, body);
+    } catch (error) {
+      await this.abortReceive(slotId);
+      throw error;
+    }
+
+    const { count } = await this.prisma.connectorUploadSlot.updateMany({
+      where: { id: slotId, status: 'RECEIVING' },
+      data: {
+        status: 'UPLOADED',
+        sizeBytes: body.length,
+        sha256,
+        storageKey: key,
+        uploadedAt: new Date(),
+      },
+    });
+    if (count === 0) {
+      // 受け取りの途中で行が消された（後始末）か失敗にされた。置いたファイルは残さない
+      try {
+        await this.storage.delete(key);
+      } catch (err) {
+        this.logger.error({ err, slotId }, 'Failed to delete connector upload staging file');
+      }
+      throw new Error('Connector upload slot is no longer receiving');
+    }
+    return { ok: true, slotId, sha256, size: body.length };
+  }
+
+  /**
+   * 受け取りの途中の失敗（本文の読み取りの失敗・切断・保存の失敗）で、受け取り中を失敗にする。
+   * 発行済みには戻さない（1 回限り。利用者は新しいアップロード先を発行し直す）
+   */
+  async abortReceive(slotId: string): Promise<void> {
+    await this.prisma.connectorUploadSlot.updateMany({
+      where: { id: slotId, status: 'RECEIVING' },
+      data: { status: 'FAILED' },
+    });
   }
 
   /**

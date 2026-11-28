@@ -2,7 +2,7 @@
  * @fileoverview 1 回限りのアップロード先の発行・使用・戻し・使用済みのサービスの統合検証（claude-connector タスク 5.1）
  *
  * テスト用の実データベースとローカルのストレージで、UploadSlotService を直に呼んで確かめる。
- * 受け取り（beginReceive・completeReceive）はタスク 5.3 が作るので、上げ済みの状態は Prisma とストレージで直に作る。
+ * 受け取り（beginReceive・completeReceive）は受け口の統合の試験（タスク 5.3）が確かめるので、ここでは上げ済みの状態を Prisma とストレージで直に作る。
  * - 受け付ける種類だけに、5 分の期限・10MB の上限のアップロード先を発行する。トークンは表に残さず SHA-256 だけを残し、
  *   URL は公開の origin から作る（9.2, 9.3, 9.6）
  * - 発行を監査に残す。監査にトークンと URL は無い（3.3）
@@ -496,6 +496,7 @@ describe('UploadSlotService（統合・実 DB）', () => {
       const failingDelete = new UploadSlotService({
         prisma,
         storage: {
+          upload: (key, data, options) => storage.upload(key, data, options),
           get: (key) => storage.get(key),
           delete: () => Promise.reject(new Error('storage unavailable')),
         },

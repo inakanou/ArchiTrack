@@ -34,6 +34,7 @@ import {
   cleanupConnectorTestData,
   connectExternalApp,
   createConnectorTestRecords,
+  createConnectorUploadDeps,
   createConsentingUser,
   mcpCallTool,
   mcpCallToolRaw,
@@ -173,7 +174,12 @@ describe('/mcp の窓口（タスク3.2）', () => {
       if (mounted === null) {
         throw new Error('外部アプリの設定が載らなかった（試験の前提の誤り）');
       }
-      mountConnector(target, mounted, { nodeEnv, tools: TEST_TOOLS, prisma });
+      mountConnector(target, mounted, {
+        nodeEnv,
+        tools: TEST_TOOLS,
+        prisma,
+        upload: createConnectorUploadDeps(prisma, ISSUER),
+      });
       return target;
     };
     // 試験の操作を載せた窓口（試験の環境の設定。回数制限は外れる）

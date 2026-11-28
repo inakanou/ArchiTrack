@@ -14,10 +14,13 @@
  *   5. 認証の情報の受け渡し（`req.auth`）
  *   6. 要求ごとのサーバー（`createMcpHandler` の `legacy: 'stateless'`）。GET と DELETE は SDK の既定で 405
  *
+ * - `PUT /connector-uploads/:slotId`：アップロードの受け口（タスク 5.3。送信元 IP ごとの回数制限の後、本文を読む前に照合する。
+ *   9.4-9.7）。全体の本文の解析より前に載るので、経路だけで本文を読む
+ *
  * 設定の解決（`resolveConnectorConfig`）が失敗すれば例外を投げ、何も載せずに起動を止める（9.3, 9.11）。
  *
- * Requirements: 1.1, 1.2, 1.3, 1.4, 1.6, 1.7, 2.2, 4.4
- * Design: mountConnector と ConnectorConfig、McpServerFactory
+ * Requirements: 1.1, 1.2, 1.3, 1.4, 1.6, 1.7, 2.2, 4.4, 9.4, 9.5, 9.6, 9.7
+ * Design: mountConnector と ConnectorConfig、McpServerFactory、UploadRoutes
  */
 
 import { hostHeaderValidation, originValidation } from '@modelcontextprotocol/express';
@@ -43,6 +46,7 @@ import { AuditLogService } from '../services/audit-log.service.js';
 import { ExportAuditService } from '../services/export-audit.service.js';
 import { getSharedProjectScopeService } from '../services/project-scope.service.js';
 import logger from '../utils/logger.js';
+import { mountUploadRoutes, type UploadRouteDeps } from './upload/upload.routes.js';
 import { resolveConnectorConfig } from './connector-config.js';
 import type { ConnectorRequestInfo, RegisteredTool } from './connector.types.js';
 import { createConnectorAuthInfo, createConnectorServerFactory } from './mcp-server-factory.js';
@@ -66,7 +70,7 @@ const WRITE_SCOPE_PERMISSION = 'scope:write';
 const UNKNOWN_REQUEST_VALUE = 'unknown';
 
 /**
- * connector の載せ方の依存。アップロードの受け口の依存（5.3）は、ここへ項目を足して引数で渡す
+ * connector の載せ方の依存
  */
 export interface ConnectorDeps {
   /** 実行環境（`NODE_ENV`）。development と test 以外（未設定を含む）は公開の origin に https を求める */
@@ -75,6 +79,11 @@ export interface ConnectorDeps {
   readonly tools: readonly RegisteredTool[];
   /** 出力の記録と範囲の拒否の記録に使う */
   readonly prisma: PrismaClient;
+  /**
+   * アップロードの受け口の部品（5.3）：受け取りのサービス（ファイルの保存先を持つ）と、
+   * 送信元 IP ごとの回数制限の保存先・無効化の判定
+   */
+  readonly upload: Pick<UploadRouteDeps, 'uploadSlotService' | 'rateLimit'>;
 }
 
 /** pino-http が付ける要求の識別子 */
@@ -193,4 +202,7 @@ export function mountConnector(
     attachAuthInfo,
     handleMcp
   );
+
+  // アップロードの受け口（9.4-9.7）。読み出しの経路は置かない
+  mountUploadRoutes(app, deps.upload);
 }
