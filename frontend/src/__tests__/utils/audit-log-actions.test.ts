@@ -212,6 +212,57 @@ describe('監査ログの詳細の欄に出す付帯情報（要件40.13）', ()
   });
 });
 
+describe('監査ログの詳細の外部アプリの欄（claude-connector 要件3.7）', () => {
+  /**
+   * @requirement claude-connector/REQ-3.7
+   */
+  it.each([
+    ['externalClientId', { externalClientId: 'claude-connector', externalAppName: 'Claude' }],
+    ['clientId', { clientId: 'claude-connector', externalAppName: 'Claude' }],
+  ])('%s と名称があれば「名称（識別子）」を 1 つの欄で出す', (_key, metadata) => {
+    expect(getAuditLogDetailItems({ metadata })).toEqual([
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+    ]);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.7
+   */
+  it.each([
+    ['externalClientId', { externalClientId: 'removed-app' }],
+    ['clientId', { clientId: 'removed-app' }],
+  ])('名称が無ければ %s の識別子だけを出す', (_key, metadata) => {
+    expect(getAuditLogDetailItems({ metadata })).toEqual([
+      { label: '外部アプリ', value: 'removed-app' },
+    ]);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.7
+   */
+  it('外部アプリの欄は他の欄と同じ順の位置に 1 つだけ出す', () => {
+    expect(
+      getAuditLogDetailItems({
+        metadata: {
+          userAgent: 'Mozilla/5.0',
+          externalClientId: 'claude-connector',
+          clientId: 'claude-connector',
+          externalAppName: 'Claude',
+          scopes: ['read'],
+        },
+      })
+    ).toEqual([
+      { label: 'ユーザーエージェント', value: 'Mozilla/5.0' },
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+      { label: '範囲', value: 'read' },
+    ]);
+  });
+
+  it('識別子の無い記録は名称だけがあっても外部アプリの欄を出さない', () => {
+    expect(getAuditLogDetailItems({ metadata: { externalAppName: 'Claude' } })).toEqual([]);
+  });
+});
+
 describe('2FA のバックアップコードの使用の種別', () => {
   /**
    * @requirement user-authentication/REQ-40.3: 2FA検証（バックアップコード）の成功を記録し監査ログ画面で種別の名前で表示できる

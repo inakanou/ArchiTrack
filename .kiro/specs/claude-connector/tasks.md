@@ -281,7 +281,7 @@
   - _Depends: 3.2, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 5.2, 6.3_
   - _Requirements: 1.5, 2.2, 3.1, 10.13_
 
-- [ ] 8. 監査ログの画面に外部アプリの名称を出す
+- [x] 8. 監査ログの画面に外部アプリの名称を出す
   - 監査ログの経路を、外部アプリの名称を引く関数を受け取る形にし、設定が有効なら許可の一覧から名称を引く。無効なら引かない
   - 一覧の応答で、出力の記録・受領見積書の登録・接続の出来事・権限の拒否・閲覧範囲の外・アップロード先の発行の外部アプリの識別子から名称を添える
   - 画面の詳細の「外部アプリ」の欄を 1 つにし、名称があれば「名称（識別子）」、無ければ識別子を出す
@@ -415,3 +415,4 @@
 - 6.3：register_received_quotation は 変換 → claim（purpose は `RECEIVED_QUOTATION_UPLOAD_PURPOSE`）→ create に file を添える → 失敗で release／成功で consume の順。release・consume の失敗は logger.error だけに残し、元の結果を保つ。ReceivedQuotationToolDeps に必須の uploadSlotService を足した。7 では app.ts の受け口の deps の UploadSlotService を引き上げ、同じインスタンス（同じ prisma と保存先）を create_upload_slot・受け口・この操作に渡す
 - 6.4：登録の途中の失敗の網羅は connector-register-received-quotation-failure.integration.test.ts（網羅の表は冒頭の注記）。claim は expiresAt を見ないので、やり直しは後始末の 1 時間まで通る（design どおり）。estimate-request の受領見積書のサービスは、格納先が書いた後に投げると uploaded.filePath が控えられずファイルが残りうる（estimate-request 14.8 の課題として申し送り）
 - 7：操作の表は backend/src/connector/tools/connector-tools.ts の `createConnectorTools(deps)`（design の TOOL_DEFINITIONS を、依存を受ける関数にした。読み取り 9 件・書き込み 2 件の順）。app.ts で組み、UploadSlotService は 1 つのインスタンスを tools と upload に渡す。ReceivedQuotationService は `createLazyReceivedQuotationService` で呼ぶたびに保存先を解決する。ConnectorGuard は起動時に `getSharedConnectorGuard()` で 1 回作る（要求ごとの状態は持たない）
+- 8：監査ログの経路は `createAuditLogRoutes({resolveExternalAppName})`（audit-log.routes.ts）。一覧（GET /）だけで metadata.externalAppName を添え、/export には添えない。識別子は externalClientId、無ければ clientId。frontend の AuditLogAction には RECEIVED_QUOTATION_* など業務の種別の表示名が無く、画面の種別の欄はコードのまま出る（既存の欠け。別の課題として申し送り）

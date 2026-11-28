@@ -48,7 +48,7 @@ import rolesRoutes from './routes/roles.routes.js';
 import permissionsRoutes from './routes/permissions.routes.js';
 import userRolesRoutes from './routes/user-roles.routes.js';
 import userInventoryRoutes from './routes/user-inventory.routes.js';
-import auditLogRoutes from './routes/audit-log.routes.js';
+import { createAuditLogRoutes, createExternalAppNameResolver } from './routes/audit-log.routes.js';
 import sessionRoutes from './routes/session.routes.js';
 import jwksRoutes from './routes/jwks.routes.js';
 import usersRoutes from './routes/users.routes.js';
@@ -431,7 +431,15 @@ app.use('/api/v1/users', userInventoryRoutes);
 app.use('/api/v1/users', userRolesRoutes);
 
 // Audit log routes
-app.use('/api/v1/audit-logs', auditLogRoutes);
+// 外部アプリの設定が有効なら、一覧で外部アプリの名称を許可の一覧から引いて添える。無効なら引かない（claude-connector 要件3.7）
+app.use(
+  '/api/v1/audit-logs',
+  createAuditLogRoutes(
+    externalAppOAuth
+      ? { resolveExternalAppName: createExternalAppNameResolver(externalAppOAuth.clientRegistry) }
+      : {}
+  )
+);
 
 // 外部アプリの接続の一覧と取り消し（要件49）。本人用と管理者用（ロール admin）の経路。既にある接続を確かめて
 // 止める経路なので、認可サーバーが載っていない環境でも載せる（そのとき表示名は client ID になる）

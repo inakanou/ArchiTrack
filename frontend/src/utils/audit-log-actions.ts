@@ -276,20 +276,6 @@ export interface AuditLogDetailItem {
   value: string;
 }
 
-/**
- * 詳細の欄に出してよい付帯情報の鍵と表示名（要件40.13。並びは表示の順）
- *
- * 送信元 IP アドレスは一覧の応答の ipAddress で出すため含めない。ここに無い鍵（email など個人に関わる値、
- * 内部の識別子）は出さない
- */
-const AUDIT_LOG_DETAIL_FIELDS: readonly { key: string; label: string }[] = [
-  { key: 'userAgent', label: 'ユーザーエージェント' },
-  { key: 'result', label: '結果' },
-  { key: 'reason', label: '理由' },
-  { key: 'clientId', label: '外部アプリ' },
-  { key: 'scopes', label: '範囲' },
-];
-
 /** 付帯情報の値を表示の文字列にする（空でない文字列か、空でない文字列の配列だけ） */
 function detailValue(value: unknown): string | null {
   if (typeof value === 'string') {
@@ -301,11 +287,50 @@ function detailValue(value: unknown): string | null {
   return null;
 }
 
+/** 付帯情報の文字列の値（空でない文字列だけ） */
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/**
+ * 外部アプリの欄の値（claude-connector 要件3.7）
+ *
+ * 識別子は、出力の記録・受領見積書の登録・権限の拒否・閲覧範囲の外・アップロード先の発行では
+ * `externalClientId`、接続の出来事では `clientId` にある。一覧の API が許可の一覧から引いた名称
+ * （`externalAppName`）があれば「名称（識別子）」、無ければ識別子だけを出す。識別子が無ければ出さない
+ */
+function externalAppDetailValue(metadata: Record<string, unknown>): string | null {
+  const clientId = nonEmptyString(metadata.externalClientId) ?? nonEmptyString(metadata.clientId);
+  if (clientId === null) {
+    return null;
+  }
+  const name = nonEmptyString(metadata.externalAppName);
+  return name === null ? clientId : `${name}（${clientId}）`;
+}
+
+/**
+ * 詳細の欄に出してよい付帯情報の表示名と値の取り出し方（要件40.13。並びは表示の順）
+ *
+ * 送信元 IP アドレスは一覧の応答の ipAddress で出すため含めない。ここに無い鍵（email など個人に関わる値、
+ * 内部の識別子）は出さない。外部アプリの欄は識別子と名称から 1 つにまとめる（claude-connector 要件3.7）
+ */
+const AUDIT_LOG_DETAIL_FIELDS: readonly {
+  label: string;
+  value: (metadata: Record<string, unknown>) => string | null;
+}[] = [
+  { label: 'ユーザーエージェント', value: (metadata) => detailValue(metadata.userAgent) },
+  { label: '結果', value: (metadata) => detailValue(metadata.result) },
+  { label: '理由', value: (metadata) => detailValue(metadata.reason) },
+  { label: '外部アプリ', value: externalAppDetailValue },
+  { label: '範囲', value: (metadata) => detailValue(metadata.scopes) },
+];
+
 /**
  * 監査ログの詳細の欄に出す付帯情報（要件40.13）
  *
  * 付帯情報をそのまま出さず、表示してよい項目（ユーザーエージェント・結果・理由・外部アプリ・範囲）だけを返す。
- * connector の出力の記録は、先頭に出力の種別の表示名を加える（claude-connector 要件3.1）
+ * connector の出力の記録は、先頭に出力の種別の表示名を加える（claude-connector 要件3.1）。
+ * 外部アプリは「名称（識別子）」か識別子の 1 つの欄で出す（claude-connector 要件3.7）
  */
 export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLogDetailItem[] {
   const metadata = log.metadata;
@@ -318,8 +343,8 @@ export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLo
   if (connectorKindLabel !== null) {
     items.push({ label: '出力の種別', value: connectorKindLabel });
   }
-  for (const { key, label } of AUDIT_LOG_DETAIL_FIELDS) {
-    const value = detailValue(metadata[key]);
+  for (const { label, value: toValue } of AUDIT_LOG_DETAIL_FIELDS) {
+    const value = toValue(metadata);
     if (value !== null) {
       items.push({ label, value });
     }

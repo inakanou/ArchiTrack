@@ -5,6 +5,7 @@
  * - 22: 監査ログとコンプライアンス
  * - user-authentication 40.9: データ出力の記録の API（POST /exports）と、監査ログの JSON 出力の記録
  * - user-authentication 41.5: アーカイブの復元の API（POST /archives/restore）
+ * - claude-connector 3.7: 一覧の応答に外部アプリの名称を添える（`createAuditLogRoutes` の resolver）
  */
 
 import { once } from 'events';
@@ -35,9 +36,71 @@ import {
   boundAuditText,
 } from '../utils/audit-text.js';
 import logger from '../utils/logger.js';
+import type { ExternalAppClientRegistry } from '../oauth/client-registry.js';
 
-const router = Router();
+/** 一覧（GET /）以外の経路。外部アプリの名称を引く関数の有無によらず同じものを使う */
+const sharedRouter = Router();
 const prisma = getPrismaClient();
+
+/** 外部アプリの識別子（OAuth の client_id）から表示名を引く。許可の一覧に無ければ null */
+export type ResolveExternalAppName = (clientId: string) => string | null;
+
+/** 監査ログの経路の依存 */
+export interface AuditLogRoutesDeps {
+  /** 外部アプリの名称を引く関数。外部アプリの設定が無効なときは渡さない（名称を添えない） */
+  readonly resolveExternalAppName?: ResolveExternalAppName;
+}
+
+/**
+ * 許可の一覧から外部アプリの表示名を引く関数を作る（claude-connector 要件3.7）
+ *
+ * @param clientRegistry - 許可するアプリの一覧
+ * @returns 識別子から表示名を引く関数（一覧に無いアプリは null）
+ */
+export function createExternalAppNameResolver(
+  clientRegistry: Pick<ExternalAppClientRegistry, 'loadAllowedClients'>
+): ResolveExternalAppName {
+  return (clientId) =>
+    clientRegistry.loadAllowedClients().find((client) => client.clientId === clientId)
+      ?.displayName ?? null;
+}
+
+/**
+ * 一覧の記録の付帯情報に、外部アプリの表示名を `externalAppName` として添える（claude-connector 要件3.7）
+ *
+ * 外部アプリの識別子は、出力の記録・受領見積書の登録・権限の拒否・閲覧範囲の外・アップロード先の発行では
+ * `metadata.externalClientId`、接続の出来事では `metadata.clientId` にある。前者を優先する。
+ * resolver が無いとき、識別子が無いとき、許可の一覧に無いアプリ（許可を外した）のときは何も添えない。
+ * 監査ログは改変できないため、読み出しの時点で添える。
+ */
+function withExternalAppName<T extends { metadata: unknown }>(
+  log: T,
+  resolveExternalAppName: ResolveExternalAppName | undefined
+): T {
+  if (
+    resolveExternalAppName === undefined ||
+    typeof log.metadata !== 'object' ||
+    log.metadata === null ||
+    Array.isArray(log.metadata)
+  ) {
+    return log;
+  }
+  const metadata = log.metadata as Record<string, unknown>;
+  const clientId =
+    typeof metadata.externalClientId === 'string'
+      ? metadata.externalClientId
+      : typeof metadata.clientId === 'string'
+        ? metadata.clientId
+        : null;
+  if (clientId === null) {
+    return log;
+  }
+  const externalAppName = resolveExternalAppName(clientId);
+  if (externalAppName === null) {
+    return log;
+  }
+  return { ...log, metadata: { ...metadata, externalAppName } };
+}
 
 /**
  * 一覧の記録に、付帯情報の送信元 IP アドレスを `ipAddress` として載せる（要件40.13）
@@ -134,7 +197,10 @@ function exportRecordFailedError(): InternalServerError {
  * /api/v1/audit-logs:
  *   get:
  *     summary: 監査ログ取得
- *     description: 監査ログを取得（フィルタリング対応）
+ *     description: |
+ *       監査ログを取得（フィルタリング対応）。外部アプリの設定が有効なとき、外部アプリの識別子
+ *       （metadata.externalClientId または metadata.clientId）が許可の一覧にある記録には、
+ *       metadata.externalAppName に表示名を添える
  *     tags:
  *       - Audit Logs
  *     security:
@@ -185,11 +251,10 @@ function exportRecordFailedError(): InternalServerError {
  *       403:
  *         description: 権限不足
  */
-router.get(
-  '/',
-  authenticate,
-  requirePermission('audit:read'),
-  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+function listAuditLogs(
+  resolveExternalAppName: ResolveExternalAppName | undefined
+): (req: Request, res: Response, next: NextFunction) => Promise<void> {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const filter: AuditLogFilter = {};
 
@@ -227,12 +292,14 @@ router.get(
         'Audit logs retrieved'
       );
 
-      res.json(logs.map(withAuditLogIpAddress));
+      res.json(
+        logs.map((log) => withExternalAppName(withAuditLogIpAddress(log), resolveExternalAppName))
+      );
     } catch (error) {
       next(error);
     }
-  }
-);
+  };
+}
 
 /**
  * @swagger
@@ -286,7 +353,7 @@ router.get(
  *       500:
  *         description: 出力の記録の失敗（出力は返さない）
  */
-router.get(
+sharedRouter.get(
   '/export',
   authenticate,
   requirePermission('audit:read'),
@@ -430,7 +497,7 @@ router.get(
  *       500:
  *         description: 記録の失敗
  */
-router.post(
+sharedRouter.post(
   '/exports',
   authenticate,
   validate(exportRecordSchema),
@@ -505,7 +572,7 @@ router.post(
  *       503:
  *         description: 保存先を読み取れない
  */
-router.post(
+sharedRouter.post(
   '/archives/restore',
   authenticate,
   requirePermission('audit:read'),
@@ -593,5 +660,26 @@ router.post(
     }
   }
 );
+
+/**
+ * 監査ログの経路を作る
+ *
+ * @param deps - 外部アプリの名称を引く関数（任意。外部アプリの設定が有効なときだけ渡す。claude-connector 要件3.7）
+ * @returns ルーター
+ */
+export function createAuditLogRoutes(deps: AuditLogRoutesDeps = {}): Router {
+  const router = Router();
+  router.get(
+    '/',
+    authenticate,
+    requirePermission('audit:read'),
+    listAuditLogs(deps.resolveExternalAppName)
+  );
+  router.use(sharedRouter);
+  return router;
+}
+
+/** 外部アプリの名称を引かない経路（外部アプリの設定が無効なときと同じ） */
+const router = createAuditLogRoutes();
 
 export default router;

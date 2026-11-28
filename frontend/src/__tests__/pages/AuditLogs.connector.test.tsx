@@ -1,6 +1,7 @@
 /**
  * 監査ログの画面に connector のアップロード先の発行の種別と、connector の出力の種別の表示名が出ること
- * （claude-connector タスク1.3。要件3.1・3.3）
+ * （claude-connector タスク1.3。要件3.1・3.3）、Claude 経由の記録が外部アプリの名称つきで並ぶこと
+ * （claude-connector タスク8。要件3.7）
  */
 
 import { render, screen, within } from '@testing-library/react';
@@ -8,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AuditLogViewer from '../../components/AuditLogViewer';
 import { apiClient } from '../../api/client';
 import { AuditLogs } from '../../pages/AuditLogs';
-import type { AuditLog } from '../../types/audit-log.types';
+import type { AuditLog, AuditLogAction } from '../../types/audit-log.types';
 import {
   CONNECTOR_AUDIT_ACTIONS,
   CONNECTOR_AUDIT_ACTION_LABELS,
@@ -135,5 +136,117 @@ describe('connector の出力の種別の表示名（要件3.1）', () => {
 
   it('connector でない出力の種別は詳細の欄に出さない（従来どおり）', () => {
     expect(getAuditLogDetailItems({ metadata: { kind: 'site_survey_report_pdf' } })).toEqual([]);
+  });
+});
+
+describe('Claude 経由の記録の外部アプリの名称（要件3.7）', () => {
+  const EXTERNAL_APP_TEXT = '外部アプリ: Claude（claude-connector）';
+  const named = { externalAppName: 'Claude' };
+
+  // 一覧の API が名称を添えた後の 6 種の記録（識別子の鍵は各記録が書く形に合わせる）
+  const connectorEntries: Pick<
+    AuditLog,
+    'id' | 'action' | 'targetType' | 'targetId' | 'metadata'
+  >[] = [
+    {
+      id: 'export',
+      action: 'DATA_EXPORTED',
+      targetType: 'DataExport',
+      targetId: 'project-1',
+      metadata: {
+        kind: 'connector_project_detail',
+        externalClientId: 'claude-connector',
+        ...named,
+      },
+    },
+    {
+      id: 'received-quotation',
+      // 受領見積書の種別は画面の種別の一覧に無いが、backend は記録して一覧に返す
+      action: 'RECEIVED_QUOTATION_CREATED' as AuditLogAction,
+      targetType: 'ReceivedQuotation',
+      targetId: 'rq-1',
+      metadata: { source: 'claude_connector', externalClientId: 'claude-connector', ...named },
+    },
+    {
+      id: 'connection',
+      action: 'CONSENT_GRANTED',
+      targetType: 'ExternalAppConnection',
+      targetId: 'connection-1',
+      metadata: { clientId: 'claude-connector', scopes: ['read'], ...named },
+    },
+    {
+      id: 'permission-denied',
+      action: 'PERMISSION_CHECK_FAILED',
+      targetType: 'Permission',
+      targetId: 'project:read',
+      metadata: { externalClientId: 'claude-connector', ...named },
+    },
+    {
+      id: 'scope-denied',
+      action: 'PROJECT_SCOPE_DENIED',
+      targetType: 'Project',
+      targetId: 'project-2',
+      metadata: { projectId: 'project-2', externalClientId: 'claude-connector', ...named },
+    },
+    {
+      id: 'upload-issued',
+      action: 'CONNECTOR_UPLOAD_ISSUED',
+      targetType: 'Project',
+      targetId: 'project-1',
+      metadata: { externalClientId: 'claude-connector', projectId: 'project-1', ...named },
+    },
+  ];
+  const connectorLogs: AuditLog[] = connectorEntries.map((log) => ({
+    ...log,
+    actorId: 'user-1',
+    actorEmail: 'user@example.com',
+    ipAddress: '192.0.2.1',
+    createdAt: '2026-11-28T00:00:00.000Z',
+  }));
+
+  const screenLog: AuditLog = {
+    id: 'screen',
+    actorId: 'user-1',
+    actorEmail: 'user@example.com',
+    action: 'PROJECT_SCOPE_DENIED',
+    targetType: 'Project',
+    targetId: 'project-3',
+    metadata: { projectId: 'project-3' },
+    ipAddress: '192.0.2.1',
+    createdAt: '2026-11-28T00:00:00.000Z',
+  };
+
+  const rowLabels = {
+    export: 'データ出力',
+    'received-quotation': 'RECEIVED_QUOTATION_CREATED',
+    connection: '外部アプリの接続の同意',
+    'permission-denied': '権限チェック失敗',
+    'scope-denied': '案件範囲外のアクセス',
+    'upload-issued': UPLOAD_LABEL,
+  } as const;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.7
+   */
+  it('6 種の記録の行に、種別と外部アプリの「名称（識別子）」が 1 つずつ並ぶ', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue([...connectorLogs, screenLog]);
+
+    render(<AuditLogs />);
+
+    const table = await screen.findByRole('table');
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(7);
+    for (const [index, label] of Object.values(rowLabels).entries()) {
+      const row = rows[index]!;
+      expect(within(row).getByText(label)).toBeInTheDocument();
+      expect(within(row).getAllByText(/^外部アプリ: /)).toHaveLength(1);
+      expect(within(row).getByText(EXTERNAL_APP_TEXT)).toBeInTheDocument();
+    }
+    // 画面の経路の記録（外部アプリなし）には外部アプリの欄を出さない
+    expect(within(rows[6]!).queryByText(/^外部アプリ: /)).not.toBeInTheDocument();
   });
 });
