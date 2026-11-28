@@ -272,7 +272,7 @@
   - _Depends: 6.3_
   - _Requirements: 10.12_
 
-- [ ] 7. 結合：操作の表への登録と /mcp を通した確かめ
+- [x] 7. 結合：操作の表への登録と /mcp を通した確かめ
   - 11 の操作を操作の表に入れ、アプリの組み立てで connector の載せ方の依存に操作の表を渡す（登録と step-up の付け方は 3.2 の入口がそのまま使う）
   - 操作の表のうち読み取りの範囲の 9 件を一つずつ回し、それぞれが null でない出力の記録を返すことを単体の試験で確かめる（全ての読み取りの操作が出力を記録する不変条件を、本物の操作の表で守る）
   - 操作の名前の集まりが固定の 11 件と一致し、受領見積書の更新・削除・読取の確認の戻しの操作が無いことを試験で守る
@@ -414,3 +414,4 @@
 - 6.2：register_received_quotation は received-quotation-tools.ts。変換は画面の lineItemsArraySchema・receivedQuotationLedgerFieldsSchema の safeParse を借りる（画面との比べは register-received-quotation.screen-parity.test.ts）。uploadSlotId は今は VALIDATION_FAILED で拒む塊があり、6.3 でこれを claim／release／consume に置き換える。二重登録の統合の試験は create に Buffer を添える包みを使うので、本当の経路は 6.3・6.4 で確かめる。未来の日時はサービスの acceptedAt と比べる
 - 6.3：register_received_quotation は 変換 → claim（purpose は `RECEIVED_QUOTATION_UPLOAD_PURPOSE`）→ create に file を添える → 失敗で release／成功で consume の順。release・consume の失敗は logger.error だけに残し、元の結果を保つ。ReceivedQuotationToolDeps に必須の uploadSlotService を足した。7 では app.ts の受け口の deps の UploadSlotService を引き上げ、同じインスタンス（同じ prisma と保存先）を create_upload_slot・受け口・この操作に渡す
 - 6.4：登録の途中の失敗の網羅は connector-register-received-quotation-failure.integration.test.ts（網羅の表は冒頭の注記）。claim は expiresAt を見ないので、やり直しは後始末の 1 時間まで通る（design どおり）。estimate-request の受領見積書のサービスは、格納先が書いた後に投げると uploaded.filePath が控えられずファイルが残りうる（estimate-request 14.8 の課題として申し送り）
+- 7：操作の表は backend/src/connector/tools/connector-tools.ts の `createConnectorTools(deps)`（design の TOOL_DEFINITIONS を、依存を受ける関数にした。読み取り 9 件・書き込み 2 件の順）。app.ts で組み、UploadSlotService は 1 つのインスタンスを tools と upload に渡す。ReceivedQuotationService は `createLazyReceivedQuotationService` で呼ぶたびに保存先を解決する。ConnectorGuard は起動時に `getSharedConnectorGuard()` で 1 回作る（要求ごとの状態は持たない）

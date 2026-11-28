@@ -33,6 +33,12 @@ import {
   UploadSlotService,
   createLazyUploadSlotStorage,
 } from './connector/upload/upload-slot.service.js';
+import { getSharedConnectorGuard } from './connector/connector-guard.js';
+import { createPhotoRenderer } from './connector/photo-renderer.js';
+import {
+  createConnectorTools,
+  createLazyReceivedQuotationService,
+} from './connector/tools/connector-tools.js';
 import { getStorageProvider, getStorageType } from './storage/index.js';
 import adminRoutes from './routes/admin.routes.js';
 import adminSettingsRoutes from './routes/admin-settings.routes.js';
@@ -81,6 +87,12 @@ import {
 } from './routes/external-app.routes.js';
 import { AuditLogService } from './services/audit-log.service.js';
 import { ExternalAppConnectionService } from './services/external-app-connection.service.js';
+import { AnnotationService } from './services/annotation.service.js';
+import { ProjectService } from './services/project.service.js';
+import { ReceivedQuotationService } from './services/received-quotation.service.js';
+import { SignedUrlService } from './services/signed-url.service.js';
+import { SiteSurveyService } from './services/site-survey.service.js';
+import { SimilarPriceService } from './services/unit-price-ledger/similar-price.service.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -156,25 +168,58 @@ if (externalAppOAuth) {
   mountExternalAppResourceRoutes(app, externalAppOAuth);
   // Claude のコネクタ（claude-connector 要件1.1、1.2、1.6）。経路ごとに本文を読むので、全体の本文の解析より前に載せる。
   // 本番で資源の URL が https でなければ設定のエラーで起動を止める（要件9.3、9.11）。
-  // 操作の表（11 件）は claude-connector タスク 7 で渡す。それまでは操作を登録しない
   const connectorConfig = resolveConnectorConfig(
     externalAppOAuth.resourceUrl,
     externalAppOAuth.issuer,
     process.env.NODE_ENV ?? ''
   );
+  const connectorPrisma = getPrismaClient();
+  const connectorAuditLogService = new AuditLogService({ prisma: connectorPrisma });
+  // ファイルの保存先は要求のたびに解決する（未設定なら、使う操作と受け取りが失敗する）
+  const connectorStorage = createLazyUploadSlotStorage(getStorageProvider);
+  // アップロード先のサービスは、発行（create_upload_slot）・受け口・登録（register_received_quotation）で
+  // 同じインスタンス（同じ prisma と保存先）を使う（claude-connector タスク 6.3）
+  const connectorUploadSlotService = new UploadSlotService({
+    prisma: connectorPrisma,
+    storage: connectorStorage,
+    auditLogService: connectorAuditLogService,
+    publicOrigin: connectorConfig.publicOrigin,
+  });
   mountConnector(app, externalAppOAuth, {
     nodeEnv: process.env.NODE_ENV,
-    tools: [],
-    prisma: getPrismaClient(),
-    // アップロードの受け口（claude-connector 要件9.4〜9.7）。ファイルの保存先は要求のたびに解決する（未設定なら受け取りが失敗する）。
+    // 操作の表（11 件。claude-connector 要件1.5、2.2、3.1、10.13）。判定は画面と同じ権限のキャッシュと閲覧範囲を使う
+    tools: createConnectorTools({
+      guard: getSharedConnectorGuard(),
+      projectService: new ProjectService({
+        prisma: connectorPrisma,
+        auditLogService: connectorAuditLogService,
+      }),
+      siteSurveyService: new SiteSurveyService({
+        prisma: connectorPrisma,
+        auditLogService: connectorAuditLogService,
+      }),
+      annotationService: new AnnotationService({ prisma: connectorPrisma }),
+      photoRenderer: createPhotoRenderer({ storage: connectorStorage }),
+      signedUrlService: new SignedUrlService({ prisma: connectorPrisma }),
+      similarPriceService: new SimilarPriceService({ prisma: connectorPrisma }),
+      receivedQuotationService: createLazyReceivedQuotationService(() => {
+        const storageProvider = getStorageProvider();
+        if (!storageProvider) {
+          throw new Error('Storage provider is not configured. Check environment settings.');
+        }
+        return new ReceivedQuotationService({
+          prisma: connectorPrisma,
+          storageProvider,
+          auditLogService: connectorAuditLogService,
+        });
+      }),
+      uploadSlotService: connectorUploadSlotService,
+    }),
+    prisma: connectorPrisma,
+    // アップロードの受け口（claude-connector 要件9.4〜9.7）。
     // 送信元 IP ごとの回数制限は既存の制限と同じ Redis と無効化の判定（本番では無効にできない）を使う
     upload: {
-      uploadSlotService: new UploadSlotService({
-        prisma: getPrismaClient(),
-        storage: createLazyUploadSlotStorage(getStorageProvider),
-        auditLogService: new AuditLogService({ prisma: getPrismaClient() }),
-        publicOrigin: connectorConfig.publicOrigin,
-      }),
+      uploadSlotService: connectorUploadSlotService,
       rateLimit: { runtimeMode, getRedisClient: () => redis.getClient() },
     },
   });
