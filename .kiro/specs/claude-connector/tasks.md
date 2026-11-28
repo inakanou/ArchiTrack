@@ -292,7 +292,7 @@
 
 - [ ] 9. 試験と関門
 
-- [ ] 9.1 /mcp の全体を実 DB で確かめる
+- [x] 9.1 /mcp の全体を実 DB で確かめる
   - 読み取りだけの接続と書き込みの接続で、11 の操作の範囲内・範囲外・親の食い違い・権限の無い場合を /mcp を通して流す
   - すべての読み取りの操作で出力が外部アプリつきで記録され、Claude 経由の出力がデータ出力の急増の検知に数えられることを確かめる
   - サーバーの側の失敗を注入したとき、内部の失敗の文が返り、書き込みでは何も保存されないことを確かめる
@@ -416,3 +416,4 @@
 - 6.4：登録の途中の失敗の網羅は connector-register-received-quotation-failure.integration.test.ts（網羅の表は冒頭の注記）。claim は expiresAt を見ないので、やり直しは後始末の 1 時間まで通る（design どおり）。estimate-request の受領見積書のサービスは、格納先が書いた後に投げると uploaded.filePath が控えられずファイルが残りうる（estimate-request 14.8 の課題として申し送り）
 - 7：操作の表は backend/src/connector/tools/connector-tools.ts の `createConnectorTools(deps)`（design の TOOL_DEFINITIONS を、依存を受ける関数にした。読み取り 9 件・書き込み 2 件の順）。app.ts で組み、UploadSlotService は 1 つのインスタンスを tools と upload に渡す。ReceivedQuotationService は `createLazyReceivedQuotationService` で呼ぶたびに保存先を解決する。ConnectorGuard は起動時に `getSharedConnectorGuard()` で 1 回作る（要求ごとの状態は持たない）
 - 8：監査ログの経路は `createAuditLogRoutes({resolveExternalAppName})`（audit-log.routes.ts）。一覧（GET /）だけで metadata.externalAppName を添え、/export には添えない。識別子は externalClientId、無ければ clientId。frontend の AuditLogAction には RECEIVED_QUOTATION_* など業務の種別の表示名が無く、画面の種別の欄はコードのまま出る（既存の欠け。別の課題として申し送り）
+- 9.1：/mcp の全体の統合の試験は connector-mcp-full-flow.integration.test.ts（11 の操作 × 4 つの場合 × 2 つの接続、急増の検知、失敗の注入、要求の数）。試験のデータと clientId は流すたびの RUN の印を持つ（同じファイルを並行して流すと、固定の clientId では先に終わった方の後片付けがもう一方のトークンを 401 にした）。急増の検知は setSharedSecurityAnomalyMonitor で閾値と通知の受け手だけを差し替える
