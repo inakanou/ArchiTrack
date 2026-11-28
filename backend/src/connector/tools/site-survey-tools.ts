@@ -1,0 +1,326 @@
+/**
+ * @fileoverview 現場調査の一覧と詳細の操作（claude-connector タスク 4.2）
+ *
+ * - list_site_surveys：案件の権限と閲覧範囲を判定した後に、画面の一覧と同じ
+ *   `SiteSurveyService.findByProjectId` を調査日の新しい順で呼び、現場調査ごとの名称・調査日・写真の枚数を
+ *   1 回 50 件返す（6.1）。続きは `encodeCursor(offset + 50)`（`paging: 'list'`）で、手掛かりの鍵は案件の ID。
+ *   自由記述のメモは一覧に入れない（欄の大きさを限る）
+ * - get_site_survey：親の一致と現場調査の論理削除を ConnectorGuard で判定した後に、
+ *   `SiteSurveyService.findById`（写真は並び順・作成日時・ID の順）を呼び、調査の情報と、
+ *   写真ごとの識別子・並び順・コメント・注釈の要約を返す（画像は返さない。6.2, 6.4）。
+ *   1 回は位置 offset から 50 枚までを取り、写真ごとに測って 145,000 字に入る所まで詰める。
+ *   続きは `encodeCursor(次の位置)`（`paging: 'packed'`）で、手掛かりの鍵は案件と現場調査の ID
+ * - 注釈は返す範囲の写真の分だけを `AnnotationService.findByImageIds` で 1 回でまとめて読み、
+ *   `summarizeAnnotations` で要約する。コメントなどの文字の欄は 2,000 字で切り、`truncatedFields` で示す
+ * - 判定の後に現場調査が論理削除され `findById` が null を返したときは NOT_FOUND にする（替えないと INTERNAL になる）
+ * - 出力の記録は、実際に返した ID と件数で返す（3.1）
+ *   - 一覧：返した現場調査の ID と件数
+ *   - 詳細：現場調査の ID とその回に返した写真の ID、件数は返した写真の枚数
+ * - 写真をまとめて返す操作（4.3）と原寸の URL の操作（4.4）は、それぞれのタスクがこのファイルに足す
+ * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
+ *
+ * Requirements: 6.1, 6.2, 6.4
+ * Design: SiteSurveyTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、AnnotationSummary
+ */
+
+import type { AnnotationService } from '../../services/annotation.service.js';
+import type { SiteSurveyService } from '../../services/site-survey.service.js';
+import { summarizeAnnotations, type AnnotationSummary } from '../annotation-summary.js';
+import { CONNECTOR_TOOL_PERMISSIONS, type ConnectorGuard } from '../connector-guard.js';
+import type {
+  ConnectorCallContext,
+  RegisteredTool,
+  ToolAnnotations,
+  ToolDefinition,
+  ToolOutcome,
+} from '../connector.types.js';
+import {
+  createResultBudget,
+  RESULT_LIST_PAGE_SIZE,
+  truncateLongTextFields,
+} from '../result-budget.js';
+import { defineTool } from '../run-tool.js';
+import { createToolError } from '../tool-errors.js';
+import {
+  getSiteSurveyInputSchema,
+  listSiteSurveysInputSchema,
+  type GetSiteSurveyInput,
+  type ListSiteSurveysInput,
+} from './site-survey-tools.schemas.js';
+
+export const LIST_SITE_SURVEYS_TOOL_NAME = 'list_site_surveys';
+export const GET_SITE_SURVEY_TOOL_NAME = 'get_site_survey';
+
+/** 現場調査の一覧の並び（調査日の新しい順） */
+const SITE_SURVEY_LIST_SORT = { sort: 'surveyDate', order: 'desc' } as const;
+
+/** 現場調査の詳細で 1 回に返す写真の上限 */
+export const SITE_SURVEY_DETAIL_PAGE_SIZE = 50;
+
+const READ_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+export interface SiteSurveyToolDeps {
+  readonly guard: ConnectorGuard;
+  readonly siteSurveyService: Pick<SiteSurveyService, 'findByProjectId' | 'findById'>;
+  readonly annotationService: Pick<AnnotationService, 'findByImageIds'>;
+}
+
+/** 一覧の 1 件（メモは入れない） */
+export interface SiteSurveyListItem {
+  readonly id: string;
+  readonly name: string;
+  /** 調査日（YYYY-MM-DD） */
+  readonly surveyDate: string;
+  readonly imageCount: number;
+}
+
+export interface ListSiteSurveysResult {
+  readonly siteSurveys: readonly SiteSurveyListItem[];
+  /** 案件の現場調査（論理削除を除く）の総数 */
+  readonly total: number;
+  /** 続きがあるときだけ */
+  readonly nextCursor?: string;
+  /** 取得の時刻。ページの間でデータが変わったときの重なりと抜けの目安 */
+  readonly asOf: string;
+}
+
+/** 詳細の調査の情報 */
+export interface SiteSurveyDetailItem {
+  readonly id: string;
+  readonly projectId: string;
+  readonly name: string;
+  /** 調査日（YYYY-MM-DD） */
+  readonly surveyDate: string;
+  readonly memo: string | null;
+  /** 調査の写真の総数 */
+  readonly imageCount: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** 2,000 字で切った欄の名前（切ったときだけ） */
+  readonly truncatedFields?: readonly string[];
+}
+
+/** 詳細の写真 1 枚（画像は入れない） */
+export interface SiteSurveyPhotoEntry {
+  readonly imageId: string;
+  readonly displayOrder: number;
+  readonly comment: string | null;
+  readonly annotations: AnnotationSummary;
+  /** 2,000 字で切った欄の名前（切ったときだけ） */
+  readonly truncatedFields?: readonly string[];
+}
+
+export interface GetSiteSurveyResult {
+  readonly siteSurvey: SiteSurveyDetailItem;
+  /** この回に返す写真（並び順） */
+  readonly photos: readonly SiteSurveyPhotoEntry[];
+  /** 続きがあるときだけ */
+  readonly nextCursor?: string;
+  readonly asOf: string;
+}
+
+export interface SiteSurveyToolDefinitions {
+  readonly listSiteSurveys: ToolDefinition<ListSiteSurveysInput, ListSiteSurveysResult>;
+  readonly getSiteSurvey: ToolDefinition<GetSiteSurveyInput, GetSiteSurveyResult>;
+}
+
+/** @db.Date の調査日を YYYY-MM-DD にする */
+function toDateString(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** 文字の欄を 2,000 字で切り、切った欄の名前があるときだけ `truncatedFields` を足す */
+function withTruncation<T extends object>(item: T): T & { truncatedFields?: readonly string[] } {
+  const { item: cut, truncatedFields } = truncateLongTextFields(item);
+  return truncatedFields.length > 0 ? { ...cut, truncatedFields } : cut;
+}
+
+/** 現場調査の一覧と詳細の操作の定義を作る（execute を直に呼ぶ試験と、表への登録の両方に使う） */
+export function createSiteSurveyToolDefinitions(
+  deps: SiteSurveyToolDeps
+): SiteSurveyToolDefinitions {
+  const listSiteSurveys: ToolDefinition<ListSiteSurveysInput, ListSiteSurveysResult> = {
+    name: LIST_SITE_SURVEYS_TOOL_NAME,
+    title: '現場調査の一覧',
+    description:
+      '案件の現場調査を、調査日の新しい順に 1 回 50 件返す（名称・調査日・写真の枚数）。続きは nextCursor を cursor に渡して取る。写真のコメントと注釈は get_site_survey で読む（範囲：読み取り）',
+    scope: 'read',
+    inputSchema: listSiteSurveysInputSchema,
+    annotations: READ_ANNOTATIONS,
+
+    async execute(
+      input: ListSiteSurveysInput,
+      ctx: ConnectorCallContext
+    ): Promise<ToolOutcome<ListSiteSurveysResult>> {
+      const decision = await deps.guard.authorize(
+        ctx,
+        CONNECTOR_TOOL_PERMISSIONS.list_site_surveys,
+        { kind: 'project', projectId: input.projectId }
+      );
+      if (!decision.allowed) {
+        return { ok: false, error: decision.error };
+      }
+
+      const budget = createResultBudget({
+        tool: LIST_SITE_SURVEYS_TOOL_NAME,
+        target: { projectId: input.projectId },
+        paging: 'list',
+      });
+      const decoded = budget.decodeCursor(input.cursor);
+      if (!decoded.ok) {
+        return { ok: false, error: decoded.error };
+      }
+      const offset = decoded.value;
+
+      const result = await deps.siteSurveyService.findByProjectId(
+        input.projectId,
+        {},
+        { page: offset / RESULT_LIST_PAGE_SIZE + 1, limit: RESULT_LIST_PAGE_SIZE },
+        SITE_SURVEY_LIST_SORT
+      );
+
+      const siteSurveys = result.data.map((survey): SiteSurveyListItem => ({
+        id: survey.id,
+        name: survey.name,
+        surveyDate: toDateString(survey.surveyDate),
+        imageCount: survey.imageCount,
+      }));
+      const hasMore = offset + RESULT_LIST_PAGE_SIZE < result.pagination.total;
+      const ids = siteSurveys.map((survey) => survey.id);
+
+      return {
+        ok: true,
+        data: {
+          siteSurveys,
+          total: result.pagination.total,
+          ...(hasMore ? { nextCursor: budget.encodeCursor(offset + RESULT_LIST_PAGE_SIZE) } : {}),
+          asOf: ctx.now.toISOString(),
+        },
+        export: {
+          kind: 'connector_site_survey_list',
+          projectId: input.projectId,
+          targetIds: ids,
+          itemCount: ids.length,
+        },
+      };
+    },
+  };
+
+  const getSiteSurvey: ToolDefinition<GetSiteSurveyInput, GetSiteSurveyResult> = {
+    name: GET_SITE_SURVEY_TOOL_NAME,
+    title: '現場調査の詳細',
+    description:
+      '現場調査の情報と、写真ごとの ID・並び順・コメント・注釈の要約（種類・文字・寸法の値）を並び順に返す。画像は返さない（get_survey_photos で取る）。1 回は 50 枚までを結果の上限に収まるだけ返し、続きは nextCursor を cursor に渡して取る（範囲：読み取り）',
+    scope: 'read',
+    inputSchema: getSiteSurveyInputSchema,
+    annotations: READ_ANNOTATIONS,
+
+    async execute(
+      input: GetSiteSurveyInput,
+      ctx: ConnectorCallContext
+    ): Promise<ToolOutcome<GetSiteSurveyResult>> {
+      const decision = await deps.guard.authorize(ctx, CONNECTOR_TOOL_PERMISSIONS.get_site_survey, {
+        kind: 'siteSurvey',
+        projectId: input.projectId,
+        siteSurveyId: input.siteSurveyId,
+      });
+      if (!decision.allowed) {
+        return { ok: false, error: decision.error };
+      }
+
+      const budget = createResultBudget({
+        tool: GET_SITE_SURVEY_TOOL_NAME,
+        target: { projectId: input.projectId, siteSurveyId: input.siteSurveyId },
+        paging: 'packed',
+      });
+      const decoded = budget.decodeCursor(input.cursor);
+      if (!decoded.ok) {
+        return { ok: false, error: decoded.error };
+      }
+      const offset = decoded.value;
+
+      const detail = await deps.siteSurveyService.findById(input.siteSurveyId);
+      // 判定の後に論理削除された現場調査も、不在として扱う
+      if (detail === null) {
+        return { ok: false, error: createToolError('NOT_FOUND') };
+      }
+
+      const siteSurvey: SiteSurveyDetailItem = withTruncation({
+        id: detail.id,
+        projectId: detail.projectId,
+        name: detail.name,
+        surveyDate: toDateString(detail.surveyDate),
+        memo: detail.memo,
+        imageCount: detail.images.length,
+        createdAt: detail.createdAt.toISOString(),
+        updatedAt: detail.updatedAt.toISOString(),
+      });
+
+      // 位置 offset から 50 枚までを候補にし、その分の注釈だけを 1 回で読む
+      const window = detail.images.slice(offset, offset + SITE_SURVEY_DETAIL_PAGE_SIZE);
+      const annotations =
+        window.length === 0
+          ? {}
+          : await deps.annotationService.findByImageIds(
+              window.map((image) => image.id),
+              detail.id
+            );
+      const entries = window.map((image): SiteSurveyPhotoEntry =>
+        withTruncation({
+          imageId: image.id,
+          displayOrder: image.displayOrder,
+          comment: image.comment,
+          annotations: summarizeAnnotations(annotations[image.id]?.data ?? null),
+        })
+      );
+
+      // 写真の外の文字（調査の情報・続きの手掛かり・時刻）。手掛かりは最も長くなる位置で見積もる
+      const fixedChars = JSON.stringify({
+        siteSurvey,
+        photos: [],
+        nextCursor: budget.encodeCursor(detail.images.length),
+        asOf: ctx.now.toISOString(),
+      }).length;
+      // 配列の区切りの ',' の分を 1 字足す
+      const packed = budget.pack(
+        entries,
+        0,
+        (entry) => JSON.stringify(entry).length + 1,
+        fixedChars
+      );
+
+      const nextOffset = offset + packed.taken.length;
+      const hasMore = nextOffset < detail.images.length;
+      const photoIds = packed.taken.map((entry) => entry.imageId);
+
+      return {
+        ok: true,
+        data: {
+          siteSurvey,
+          photos: packed.taken,
+          ...(hasMore ? { nextCursor: budget.encodeCursor(nextOffset) } : {}),
+          asOf: ctx.now.toISOString(),
+        },
+        export: {
+          kind: 'connector_site_survey_detail',
+          projectId: detail.projectId,
+          targetIds: [detail.id, ...photoIds],
+          itemCount: photoIds.length,
+        },
+      };
+    },
+  };
+
+  return { listSiteSurveys, getSiteSurvey };
+}
+
+/** 操作の表（タスク 7）に収める形にした現場調査の操作。並びは list_site_surveys, get_site_survey */
+export function createSiteSurveyTools(deps: SiteSurveyToolDeps): readonly RegisteredTool[] {
+  const definitions = createSiteSurveyToolDefinitions(deps);
+  return [defineTool(definitions.listSiteSurveys), defineTool(definitions.getSiteSurvey)];
+}

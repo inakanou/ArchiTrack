@@ -413,6 +413,8 @@ describe('Site Survey API Integration Tests', () => {
     describe('GET /api/projects/:projectId/site-surveys', () => {
       beforeEach(async () => {
         // テスト用データを作成
+        // 1 回の createMany では作成日時が同じになり、作成日時の並びが同点（ID の昇順）で決まるため、
+        // 作成日時は作成の順に明示する
         await prisma.siteSurvey.createMany({
           data: [
             {
@@ -420,18 +422,21 @@ describe('Site Survey API Integration Tests', () => {
               name: 'Survey Alpha',
               surveyDate: new Date('2025-01-15'),
               memo: 'Alpha memo',
+              createdAt: new Date('2025-01-15T00:00:00.000Z'),
             },
             {
               projectId: testProjectId,
               name: 'Survey Beta',
               surveyDate: new Date('2025-01-16'),
               memo: 'Beta memo',
+              createdAt: new Date('2025-01-15T00:00:01.000Z'),
             },
             {
               projectId: testProjectId,
               name: 'Survey Gamma',
               surveyDate: new Date('2025-01-17'),
               memo: 'Gamma memo',
+              createdAt: new Date('2025-01-15T00:00:02.000Z'),
             },
           ],
         });
