@@ -310,7 +310,7 @@
   - _Depends: 3.3, 5.4, 7_
   - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 2.2, 2.3, 2.6, 2.7, 10.13_
 
-- [ ] 9.3 (P) 案件の操作を E2E で確かめる
+- [x] 9.3 (P) 案件の操作を E2E で確かめる
   - 一覧の検索と状態の絞り込み、詳細、論理削除された案件、範囲外の案件の「存在しない」を確かめる
   - 出力の記録と、閲覧範囲の外・権限の拒否・範囲の拒否（読み取りの接続での書き込み）の記録が、監査ログの画面に外部アプリの名称つきで並ぶことを確かめる（拒否はこの試験の中で起こす）
   - 各試験に要件の被覆の印を付け、5 回の繰り返しで再試行なしで緑になる状態になる
@@ -418,3 +418,4 @@
 - 8：監査ログの経路は `createAuditLogRoutes({resolveExternalAppName})`（audit-log.routes.ts）。一覧（GET /）だけで metadata.externalAppName を添え、/export には添えない。識別子は externalClientId、無ければ clientId。frontend の AuditLogAction には RECEIVED_QUOTATION_* など業務の種別の表示名が無く、画面の種別の欄はコードのまま出る（既存の欠け。別の課題として申し送り）
 - 9.1：/mcp の全体の統合の試験は connector-mcp-full-flow.integration.test.ts（11 の操作 × 4 つの場合 × 2 つの接続、急増の検知、失敗の注入、要求の数）。試験のデータと clientId は流すたびの RUN の印を持つ（同じファイルを並行して流すと、固定の clientId では先に終わった方の後片付けがもう一方のトークンを 401 にした）。急増の検知は setSharedSecurityAnomalyMonitor で閾値と通知の受け手だけを差し替える
 - 9.2：E2E の手助けは e2e/helpers/connector-mcp.ts（postMcp・mcpListTools・mcpCallTool(Raw)・toolResultJson・putConnectorUpload・createUploadSlotFixture・removeStagedUploadFiles。トークンは oauth-consent-flow の connectViaConsent）。9.3〜9.7 はこれを使う。権限と閲覧範囲の変更は画面の API（ロールの権限の付け外し・PUT /api/projects/:id）で行い、キャッシュはその API が消す。管理者は担当者に指定できない。期限切れのトークンは OAuthStoreRecord の expires_at と本文の exp の両方を過去にする。3.3 の spec の手元の send はまだ手助けにまとめていない
+- 9.3：get_project は estimate_request:read が無ければ counts から receivedQuotations を省く（2026-11-28 の利用者の判断。ConnectorGuard.hasPermission は記録も観測もしない）。詳細画面の件数は GET /api/projects/:id/detail-summary（project:read で読める。related-counts は削除の確認用で project:delete が要る）。監査ログの画面は PERMISSION_CHECK_FAILED で絞れないので、新しい順の 20 件から実行者と対象で行を引く。タスク 8 の画面を見る E2E の前に、試験の環境の frontend を作り直す
