@@ -31,7 +31,7 @@ vi.mock('../../utils/sentry.js', async (importOriginal) => {
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'crypto';
 import { mkdtemp, readdir, rm } from 'fs/promises';
 import http from 'http';
-import type { AddressInfo } from 'net';
+import net, { type AddressInfo } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import express, { type Express } from 'express';
@@ -205,6 +205,203 @@ async function sendHeadersOnly(
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+}
+
+/** nginx の受け口の本文の上限（frontend/nginx.conf の client_max_body_size 11m） */
+const PROXY_BODY_LIMIT = 11 * 1024 * 1024;
+
+/** 試験の間だけ受け口を聞く HTTP サーバー */
+async function listen(
+  app: Express,
+  options: { keepAliveTimeout?: number } = {}
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = http.createServer(app);
+  if (options.keepAliveTimeout !== undefined) {
+    server.keepAliveTimeout = options.keepAliveTimeout;
+  }
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    port,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+interface StreamedResult {
+  readonly status: number | null;
+  readonly connection: string | undefined;
+  /** 送っている間・応答を読む間に起きた接続の誤り（ECONNRESET・EPIPE など）。送りきる前に閉じられたら CLOSED */
+  readonly error: string | null;
+}
+
+/**
+ * nginx の `proxy_http_version 1.1`・`Connection ""`・`proxy_request_buffering off` と同じ形で、
+ * keep-alive の接続（素の TCP）で見出しを送り、応答が届いた後も本文を最後まで送り続ける。
+ * 送りきったらこちらから送信を閉じ（FIN）、サーバーが接続を閉じるのを待つ。
+ * 接続が reset されると、nginx は届いていた応答を捨てて 502 にする（RFC 9112 §9.6）ので、誤りの有無も返す
+ */
+async function putStreaming(
+  port: number,
+  path: string,
+  headers: Record<string, string>,
+  bodyBytes: number,
+  options: { chunked?: boolean } = {}
+): Promise<StreamedResult> {
+  const chunk = Buffer.alloc(64 * 1024, 0x61);
+  const socket = net.connect(port, '127.0.0.1');
+  return new Promise<StreamedResult>((resolve) => {
+    const received: Buffer[] = [];
+    let error: string | null = null;
+    let bodySent = false;
+    // 応答も誤りも届かないまま止まったら、待ち続けずに誤りとして返す
+    const timer = setTimeout(() => {
+      error ??= 'TIMEOUT';
+      socket.destroy();
+    }, 15_000);
+    socket.on('data', (data: Buffer) => received.push(data));
+    socket.on('error', (e: NodeJS.ErrnoException) => {
+      error ??= e.code ?? e.message;
+    });
+    socket.on('close', () => {
+      clearTimeout(timer);
+      if (!bodySent) {
+        error ??= 'CLOSED';
+      }
+      const text = Buffer.concat(received).toString('latin1');
+      const head = text.slice(0, Math.max(text.indexOf('\r\n\r\n'), 0));
+      const statusMatch = /^HTTP\/1\.1 (\d{3})/.exec(head);
+      const connectionMatch = /\r\nconnection: *([^\r\n]*)/i.exec(head);
+      resolve({
+        status: statusMatch?.[1] === undefined ? null : Number(statusMatch[1]),
+        connection: connectionMatch?.[1]?.trim().toLowerCase(),
+        error,
+      });
+    });
+    socket.on('connect', () => {
+      const lines = [`PUT ${path} HTTP/1.1`, 'Host: 127.0.0.1'];
+      const allHeaders: Record<string, string> = options.chunked
+        ? { ...headers, 'Transfer-Encoding': 'chunked' }
+        : { ...headers, 'Content-Length': String(bodyBytes) };
+      for (const [name, value] of Object.entries(allHeaders)) {
+        lines.push(`${name}: ${value}`);
+      }
+      socket.write(`${lines.join('\r\n')}\r\n\r\n`);
+      let remaining = bodyBytes;
+      const pump = () => {
+        while (remaining > 0 && error === null && !socket.destroyed) {
+          const size = Math.min(remaining, chunk.length);
+          remaining -= size;
+          const piece = size === chunk.length ? chunk : chunk.subarray(0, size);
+          const flushed = options.chunked
+            ? socket.write(
+                Buffer.concat([Buffer.from(`${size.toString(16)}\r\n`), piece, Buffer.from('\r\n')])
+              )
+            : socket.write(piece);
+          if (!flushed) {
+            socket.once('drain', pump);
+            return;
+          }
+        }
+        if (remaining === 0 && !socket.destroyed) {
+          // 送りきった（書き込みがカーネルへ渡ったら、送信を閉じてサーバーの応答の終わりを待つ）
+          socket.end(options.chunked ? '0\r\n\r\n' : '', () => {
+            bodySent = true;
+          });
+        }
+      };
+      pump();
+    });
+  });
+}
+
+/**
+ * 素の TCP で見出しを送り、応答が届いてから本文を送りきって黙る。
+ * サーバーが接続を閉じるまでの、本文を送りきってからの時間（ミリ秒）を返す。waitMs のうちに閉じなければ 'open'
+ */
+async function sendBodyAfterResponseThenIdle(
+  port: number,
+  path: string,
+  headers: Record<string, string>,
+  bodyBytes: number,
+  waitMs: number
+): Promise<{ status: number | null; closedAfterMs: number | null } | 'open'> {
+  const socket = net.connect(port, '127.0.0.1');
+  return new Promise((resolve) => {
+    const received: Buffer[] = [];
+    let bodyWrittenAt: number | null = null;
+    let bodyStarted = false;
+    let timer: NodeJS.Timeout | undefined;
+    socket.on('error', () => undefined);
+    socket.on('data', (data: Buffer) => {
+      received.push(data);
+      if (bodyStarted) return;
+      bodyStarted = true;
+      // 応答の後に本文の終わりが来る形にする（読み捨ての終わりが応答の後になる）
+      socket.write(Buffer.alloc(bodyBytes, 0x61), () => {
+        bodyWrittenAt = Date.now();
+        timer = setTimeout(() => {
+          socket.removeAllListeners('close');
+          socket.destroy();
+          resolve('open');
+        }, waitMs);
+      });
+    });
+    socket.on('close', () => {
+      clearTimeout(timer);
+      const statusMatch = /^HTTP\/1\.1 (\d{3})/.exec(Buffer.concat(received).toString('latin1'));
+      resolve({
+        status: statusMatch?.[1] === undefined ? null : Number(statusMatch[1]),
+        closedAfterMs: bodyWrittenAt === null ? null : Date.now() - bodyWrittenAt,
+      });
+    });
+    socket.on('connect', () => {
+      const lines = [`PUT ${path} HTTP/1.1`, 'Host: 127.0.0.1'];
+      for (const [name, value] of Object.entries({
+        ...headers,
+        'Content-Length': String(bodyBytes),
+      })) {
+        lines.push(`${name}: ${value}`);
+      }
+      socket.write(`${lines.join('\r\n')}\r\n\r\n`);
+    });
+  });
+}
+
+/** 見出しだけを素の TCP で送り、サーバーが接続を閉じるまでに届いたバイトを返す。閉じなければ 'open' */
+async function headersThenWaitClose(
+  port: number,
+  path: string,
+  headers: Record<string, string>,
+  body: Buffer = Buffer.alloc(0),
+  waitMs = 3000
+): Promise<{ received: string } | 'open'> {
+  const socket = net.connect(port, '127.0.0.1');
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    const timer = setTimeout(() => {
+      socket.destroy();
+      resolve('open');
+    }, waitMs);
+    socket.on('data', (data: Buffer) => chunks.push(data));
+    socket.on('error', () => undefined);
+    socket.on('close', () => {
+      clearTimeout(timer);
+      resolve({ received: Buffer.concat(chunks).toString('utf8') });
+    });
+    socket.on('connect', () => {
+      const lines = [`PUT ${path} HTTP/1.1`, 'Host: 127.0.0.1'];
+      for (const [name, value] of Object.entries(headers)) {
+        lines.push(`${name}: ${value}`);
+      }
+      socket.write(`${lines.join('\r\n')}\r\n\r\n`);
+      if (body.length > 0) {
+        socket.write(body);
+      }
+    });
+  });
 }
 
 /** 実際のログの出力先（pino の stream）へ書かれた行。試験の出力を汚さないよう、書き出さずに集める */
@@ -678,7 +875,7 @@ describe('アップロードの受け口（統合・実 DB・実 Redis）', () =
   });
 
   describe('照合の失敗と同時の受け取り', () => {
-    it('本文を読む前の照合が例外で失敗したら、見出しだけの要求にも 500 と Connection: close を返す', async () => {
+    it('本文を読む前の照合が例外で失敗したら、見出しだけの要求にも 500 を返し、接続は閉じずに残りの本文を読み捨てる', async () => {
       const failing = new UploadSlotService({
         prisma,
         storage,
@@ -698,7 +895,8 @@ describe('アップロードの受け口（統合・実 DB・実 Redis）', () =
       expect(response).not.toBe('waiting');
       if (response === 'waiting') return;
       expect(response.status).toBe(500);
-      expect(response.headers.connection).toBe('close');
+      // Connection: close で閉じると、送られてくる本文で接続が reset され、中継（nginx）が応答を 502 にする
+      expect(response.headers.connection).not.toBe('close');
       expect(response.headers['cache-control']).toBe('no-store');
       expect(JSON.parse(response.text).error).toBe('internal_error');
       expect(response.text).not.toContain(issued.token);
@@ -738,6 +936,293 @@ describe('アップロードの受け口（統合・実 DB・実 Redis）', () =
       const row = await rowOf(issued.slotId);
       expect(row).toMatchObject({ status: 'UPLOADED', sha256: sha256Hex(winner) });
     });
+  });
+
+  describe('本文を読む前に拒んだ後の接続（nginx の proxy_request_buffering off の中継）', () => {
+    /** 競り合いで起きる reset を拾えるよう、大きな本文で繰り返す回数 */
+    const ROUNDS = 5;
+    const LARGE = 8 * 1024 * 1024;
+
+    /**
+     * @requirement claude-connector/REQ-9.6
+     */
+    it('本文を読む前に拒んだ後も本文が送られ続けるとき、接続を reset せずに応答を届ける（401・404・409・411・413・415・429・500）', async () => {
+      const used = await issueSlot();
+      const usedResponse = await put(app, used.slotId)
+        .set('Authorization', `Bearer ${used.token}`)
+        .set('Content-Type', PDF)
+        .send(Buffer.from('%PDF-1.4 used'));
+      expect(usedResponse.status).toBe(200);
+      const fresh = await issueSlot();
+      const wrongToken = randomBytes(32).toString('base64url');
+
+      const failing = new UploadSlotService({
+        prisma,
+        storage,
+        auditLogService: new AuditLogService({ prisma }),
+        publicOrigin: ISSUER,
+      });
+      vi.spyOn(failing, 'beginReceive').mockRejectedValue(new Error('database unavailable'));
+      // 回数制限は本番の判定で、この送信元は 10 回を使い切ってから送る
+      const limitedIp = '203.0.113.137';
+      await redisClient.del(`${UPLOAD_RATE_LIMIT_PREFIX}${limitedIp}`);
+      const limited = buildApp({ NODE_ENV: 'production' });
+
+      const servers = {
+        app: await listen(app),
+        failing: await listen(buildApp({ NODE_ENV: 'test' }, failing)),
+        limited: await listen(limited),
+      };
+      try {
+        for (let i = 0; i < 10; i++) {
+          const warmUp = await put(limited, MISSING_SLOT_ID, limitedIp)
+            .set('Authorization', `Bearer ${wrongToken}`)
+            .set('Content-Type', PDF)
+            .send(Buffer.from('x'));
+          expect(warmUp.status).toBe(404);
+        }
+
+        const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+        const cases: Array<{
+          readonly status: number;
+          readonly port: number;
+          readonly slotId: string;
+          readonly headers: Record<string, string>;
+          readonly bytes: number;
+          readonly chunked?: boolean;
+        }> = [
+          {
+            status: 401,
+            port: servers.app.port,
+            slotId: fresh.slotId,
+            headers: { 'Content-Type': PDF },
+            bytes: LARGE,
+          },
+          {
+            status: 404,
+            port: servers.app.port,
+            slotId: fresh.slotId,
+            headers: { ...auth(wrongToken), 'Content-Type': PDF },
+            bytes: LARGE,
+          },
+          {
+            status: 409,
+            port: servers.app.port,
+            slotId: used.slotId,
+            headers: { ...auth(used.token), 'Content-Type': PDF },
+            bytes: LARGE,
+          },
+          {
+            status: 411,
+            port: servers.app.port,
+            slotId: fresh.slotId,
+            headers: { ...auth(fresh.token), 'Content-Type': PDF },
+            bytes: LARGE,
+            chunked: true,
+          },
+          {
+            status: 413,
+            port: servers.app.port,
+            slotId: fresh.slotId,
+            headers: { ...auth(fresh.token), 'Content-Type': PDF },
+            bytes: UPLOAD_SLOT_MAX_BYTES + 1,
+          },
+          {
+            status: 415,
+            port: servers.app.port,
+            slotId: fresh.slotId,
+            headers: { ...auth(fresh.token), 'Content-Type': PNG },
+            bytes: LARGE,
+          },
+          {
+            status: 429,
+            port: servers.limited.port,
+            slotId: MISSING_SLOT_ID,
+            headers: { ...auth(wrongToken), 'Content-Type': PDF, 'X-Forwarded-For': limitedIp },
+            bytes: LARGE,
+          },
+          {
+            status: 500,
+            port: servers.failing.port,
+            slotId: fresh.slotId,
+            headers: { ...auth(fresh.token), 'Content-Type': PDF },
+            bytes: LARGE,
+          },
+        ];
+
+        const results: string[] = [];
+        for (let round = 0; round < ROUNDS; round++) {
+          for (const testCase of cases) {
+            const result = await putStreaming(
+              testCase.port,
+              uploadPath(testCase.slotId),
+              testCase.headers,
+              testCase.bytes,
+              { chunked: testCase.chunked }
+            );
+            results.push(
+              `${testCase.status}: status=${String(result.status)} connection=${String(result.connection)} error=${String(result.error)}`
+            );
+          }
+        }
+        const expected = Array.from({ length: ROUNDS }, () =>
+          cases.map(
+            (testCase) =>
+              `${testCase.status}: status=${testCase.status} connection=keep-alive error=null`
+          )
+        ).flat();
+        expect(results).toEqual(expected);
+        // 拒んだアップロード先は受け取り中にもならない
+        expect((await rowOf(fresh.slotId))?.status).toBe('ISSUED');
+      } finally {
+        await Promise.all(Object.values(servers).map((server) => server.close()));
+        await redisClient.del(`${UPLOAD_RATE_LIMIT_PREFIX}${limitedIp}`);
+      }
+    }, 120_000);
+
+    /**
+     * @requirement claude-connector/REQ-9.6
+     */
+    it('nginx の上限（11MB）を超える申告や本文は、読み捨てずに接続を閉じる', async () => {
+      const issued = await issueSlot();
+      const wrongToken = randomBytes(32).toString('base64url');
+      const server = await listen(app);
+      try {
+        // 申告が 11MB を超える: 本文を 1 バイトも送らないうちに閉じる
+        const declared = await headersThenWaitClose(server.port, uploadPath(issued.slotId), {
+          Authorization: `Bearer ${wrongToken}`,
+          'Content-Type': PDF,
+          'Content-Length': String(PROXY_BODY_LIMIT + 1),
+        });
+        expect(declared).not.toBe('open');
+        if (declared === 'open') return;
+        expect(declared.received).toBe('');
+
+        // 申告が上限の内なら、拒んだ後も接続を残して本文を読み捨てる（閉じない）
+        const withinLimit = await headersThenWaitClose(
+          server.port,
+          uploadPath(issued.slotId),
+          {
+            Authorization: `Bearer ${wrongToken}`,
+            'Content-Type': PDF,
+            'Content-Length': String(PROXY_BODY_LIMIT),
+          },
+          Buffer.alloc(1024, 0x61),
+          1000
+        );
+        expect(withinLimit).toBe('open');
+
+        // 申告の無い（chunked）本文が 11MB を超えたら閉じ、送りきらせない
+        const chunked = await putStreaming(
+          server.port,
+          uploadPath(issued.slotId),
+          { Authorization: `Bearer ${wrongToken}`, 'Content-Type': PDF },
+          PROXY_BODY_LIMIT * 3,
+          { chunked: true }
+        );
+        expect(chunked.status).toBe(404);
+        expect(chunked.error).not.toBeNull();
+        expect((await rowOf(issued.slotId))?.status).toBe('ISSUED');
+      } finally {
+        await server.close();
+      }
+    });
+  });
+
+  describe('読み捨ての後の接続の待ちと、本文を読まない body-parser の誤り', () => {
+    /** 試験のサーバーの keep-alive の待ちの上限（短くして試験を速くする） */
+    const KEEP_ALIVE_TIMEOUT_MS = 1000;
+
+    /**
+     * @requirement claude-connector/REQ-9.6
+     */
+    it('本文を読む前に拒み、本文を送りきった後に黙る接続は、keep-alive の待ちの上限のうちに閉じる（404・429）', async () => {
+      const issued = await issueSlot();
+      const wrongToken = randomBytes(32).toString('base64url');
+      const limitedIp = '203.0.113.138';
+      await redisClient.del(`${UPLOAD_RATE_LIMIT_PREFIX}${limitedIp}`);
+      const limited = buildApp({ NODE_ENV: 'production' });
+      const servers = {
+        app: await listen(app, { keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS }),
+        limited: await listen(limited, { keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS }),
+      };
+      try {
+        for (let i = 0; i < 10; i++) {
+          const warmUp = await put(limited, MISSING_SLOT_ID, limitedIp)
+            .set('Authorization', `Bearer ${wrongToken}`)
+            .set('Content-Type', PDF)
+            .send(Buffer.from('x'));
+          expect(warmUp.status).toBe(404);
+        }
+        const cases: Array<{
+          status: number;
+          port: number;
+          slotId: string;
+          extra: Record<string, string>;
+        }> = [
+          { status: 404, port: servers.app.port, slotId: issued.slotId, extra: {} },
+          {
+            status: 429,
+            port: servers.limited.port,
+            slotId: MISSING_SLOT_ID,
+            extra: { 'X-Forwarded-For': limitedIp },
+          },
+        ];
+        for (const testCase of cases) {
+          const result = await sendBodyAfterResponseThenIdle(
+            testCase.port,
+            uploadPath(testCase.slotId),
+            { Authorization: `Bearer ${wrongToken}`, 'Content-Type': PDF, ...testCase.extra },
+            2 * 1024 * 1024,
+            KEEP_ALIVE_TIMEOUT_MS * 4
+          );
+          expect(result, `${testCase.status} の接続が開いたまま残った`).not.toBe('open');
+          if (result === 'open') return;
+          expect(result.status).toBe(testCase.status);
+          expect(result.closedAfterMs).not.toBeNull();
+          expect(result.closedAfterMs ?? Infinity).toBeLessThan(KEEP_ALIVE_TIMEOUT_MS * 3);
+        }
+      } finally {
+        await Promise.all(Object.values(servers).map((server) => server.close()));
+        await redisClient.del(`${UPLOAD_RATE_LIMIT_PREFIX}${limitedIp}`);
+      }
+    });
+
+    /**
+     * @requirement claude-connector/REQ-9.6
+     */
+    it('圧縮の申告（Content-Encoding: gzip）で本文を読まずに拒むときも、接続を reset せずに応答を届ける', async () => {
+      const server = await listen(app);
+      try {
+        const results: string[] = [];
+        const slots: string[] = [];
+        for (let round = 0; round < 5; round++) {
+          const issued = await issueSlot();
+          slots.push(issued.slotId);
+          const result = await putStreaming(
+            server.port,
+            uploadPath(issued.slotId),
+            {
+              Authorization: `Bearer ${issued.token}`,
+              'Content-Type': PDF,
+              'Content-Encoding': 'gzip',
+            },
+            8 * 1024 * 1024
+          );
+          results.push(
+            `status=${String(result.status)} connection=${String(result.connection)} error=${String(result.error)}`
+          );
+        }
+        expect(results).toEqual(
+          Array.from({ length: 5 }, () => 'status=400 connection=keep-alive error=null')
+        );
+        for (const slotId of slots) {
+          expect(await storage.exists(stagingKeyOf(slotId))).toBe(false);
+        }
+      } finally {
+        await server.close();
+      }
+    }, 60_000);
   });
 
   describe('読み出しの経路が無い（9.7）', () => {

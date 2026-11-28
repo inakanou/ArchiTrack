@@ -10,6 +10,9 @@
  * 4. 受け取り（`completeReceive`）：SHA-256 と大きさを返して上げ済みにする
  *
  * 利用者のトークンは求めない。アップロードのトークン（`Authorization: Bearer`）が資格にあたる。
+ * 本文を読む前に拒むときは、接続を閉じずに残りの本文を上限つきで読み捨ててから応答する
+ * （`discardUnreadBody`）。`Connection: close` で閉じると、読んでいない本文が残った接続をカーネルが reset し、
+ * 本文を貯めずに中継する nginx（`proxy_request_buffering off`）が、届いていた応答を 502 に替える（RFC 9112 §9.6）。
  * 読み出しの経路（GET など）は置かない（9.7）。応答はすべて JSON で `Cache-Control: no-store` を付け、
  * エラーの応答・ログ・Sentry にトークンも `Authorization` の値も含めない（3.6）。
  *
@@ -37,6 +40,18 @@ export const UPLOAD_RATE_LIMIT = { windowMs: 60 * 1000, max: 10 } as const;
 
 /** 送信元 IP ごとの回数制限の Redis の鍵の接頭辞 */
 export const UPLOAD_RATE_LIMIT_PREFIX = 'rl:connector-upload:';
+
+/**
+ * 本文を読む前に拒んだ後に読み捨てる本文の上限（バイト）。nginx の受け口の `client_max_body_size 11m` と同じ。
+ * 申告がこれを超える・受けたバイトがこれを超えると、読み捨てずに接続を切る
+ */
+export const UNREAD_BODY_DISCARD_MAX_BYTES = 11 * 1024 * 1024;
+
+/** 読み捨ての間に何も届かないまま待つ上限（ミリ秒）。nginx の `lingering_timeout` の既定（5 秒）に合わせる */
+export const UNREAD_BODY_DISCARD_IDLE_MS = 5 * 1000;
+
+/** 読み捨ての全体の上限（ミリ秒）。nginx の `lingering_time` の既定（30 秒）に合わせる */
+export const UNREAD_BODY_DISCARD_TOTAL_MS = 30 * 1000;
 
 /** 受け口の経路 */
 export const UPLOAD_ROUTE_PATH = `${UPLOAD_ROUTE_PREFIX}/:slotId`;
@@ -126,13 +141,80 @@ function requestIdOf(req: Request): string | null {
   return typeof id === 'string' || typeof id === 'number' ? String(id) : null;
 }
 
-function sendError(res: Response, status: UploadErrorStatus, closeConnection = false): void {
+/**
+ * 本文を読む前に拒んだ要求の、読んでいない本文を上限つきで読み捨てる（応答の前に呼ぶ）。
+ *
+ * 接続は keep-alive のまま残し、本文を読み終えてから次の要求を受ける。認証の無い大きな本文で帯域と時間を
+ * 使わせないよう、申告や受けたバイトが上限を超える・何も届かない・全体の時間を超えるときは接続を切る。
+ * 本文はメモリに貯めない（`resume` で流して捨てる）
+ */
+function discardUnreadBody(req: Request): void {
+  if (req.readableEnded || req.destroyed) {
+    return;
+  }
+  const socket = req.socket;
+  const declared = contentLengthOf(req);
+  if (declared !== null && declared > UNREAD_BODY_DISCARD_MAX_BYTES) {
+    socket.destroy();
+    return;
+  }
+  let received = 0;
+  const cut = () => {
+    stop();
+    socket.destroy();
+  };
+  const totalTimer = setTimeout(cut, UNREAD_BODY_DISCARD_TOTAL_MS);
+  const onData = (chunk: Buffer) => {
+    received += chunk.length;
+    if (received > UNREAD_BODY_DISCARD_MAX_BYTES) {
+      cut();
+    }
+  };
+  // 終わったら自分で足した待ちの listener だけを外す。`socket.setTimeout(0)` は呼ばない
+  // （応答の後に本文が終わると、Node が応答の終わりに置いた keep-alive の待ちの上限まで消してしまうため。
+  // 待ちの長さは、応答の終わりに Node が keepAliveTimeout へ置き直す）
+  function stop(): void {
+    clearTimeout(totalTimer);
+    socket.removeListener('timeout', cut);
+    req.removeListener('data', onData);
+    req.removeListener('end', stop);
+    req.removeListener('close', stop);
+  }
+  socket.setTimeout(UNREAD_BODY_DISCARD_IDLE_MS, cut);
+  req.on('data', onData);
+  req.once('end', stop);
+  req.once('close', stop);
+  req.resume();
+}
+
+/**
+ * 拒否の応答の後の接続の扱い
+ * - `discard-unread`：本文を読む前の拒否。残りの本文を読み捨て、接続は keep-alive のまま残す
+ * - `close`：本文を読み切った後の本文の読み取りの失敗（body-parser のエラーのうち、body-parser が本文を読み捨て終えたもの）。
+ *   接続を閉じる。body-parser が本文を 1 バイトも読まずに返す誤り（`inflate: false` での Content-Encoding など）は、
+ *   本文が残っているので `discard-unread` に回す
+ * - `keep`：本文を読み切った後の拒否
+ */
+type AfterError = 'discard-unread' | 'close' | 'keep';
+
+function sendError(
+  req: Request,
+  res: Response,
+  status: UploadErrorStatus,
+  after: AfterError
+): void {
   if (res.headersSent) {
     return;
   }
+  if (after === 'discard-unread') {
+    discardUnreadBody(req);
+    if (req.socket.destroyed) {
+      // 上限を超える申告で接続を切った（応答は送れない）
+      return;
+    }
+  }
   res.status(status).set('Cache-Control', 'no-store');
-  if (closeConnection) {
-    // 読まなかった本文を受け続けない（認証の無い大きな本文で帯域とメモリを使わせない）
+  if (after === 'close') {
     res.set('Connection', 'close');
   }
   if (status === 401) {
@@ -168,10 +250,14 @@ export function mountUploadRoutes(app: Express, deps: UploadRouteDeps): void {
       const retryAfterSeconds = Number(res.getHeader('Retry-After'));
       // 経路の識別子は記録してよい（トークンは経路にもクエリにも無い）。見出しは記録しない
       log.warn({ ip: getClientIp(req) }, 'Connector upload rate limit exceeded');
+      // 本文を読む前の拒否と同じく、残りの本文を読み捨ててから返す
+      discardUnreadBody(req);
+      if (req.socket.destroyed) {
+        return;
+      }
       res
         .status(429)
         .set('Cache-Control', 'no-store')
-        .set('Connection', 'close')
         .json({ error: 'rate_limited', retryAfterSeconds });
     },
   });
@@ -190,7 +276,7 @@ export function mountUploadRoutes(app: Express, deps: UploadRouteDeps): void {
   const receive: RequestHandler = async (req, res) => {
     const slotId = String(req.params.slotId);
     let receiving = false;
-    // 本文を読み切ったか（読み切る前の応答は、4xx と同じく接続を閉じて残りの本文を受け続けない）
+    // 本文を読み切ったか（読み切る前の応答は、本文を読む前の拒否と同じく残りの本文を上限つきで読み捨てる）
     let bodyConsumed = false;
     try {
       const contentLength = contentLengthOf(req);
@@ -201,7 +287,7 @@ export function mountUploadRoutes(app: Express, deps: UploadRouteDeps): void {
         contentLength,
       });
       if (!begun.ok) {
-        sendError(res, begun.status, true);
+        sendError(req, res, begun.status, 'discard-unread');
         return;
       }
       receiving = true;
@@ -210,7 +296,14 @@ export function mountUploadRoutes(app: Express, deps: UploadRouteDeps): void {
       if (bodyError !== undefined) {
         await service.abortReceive(slotId);
         receiving = false;
-        sendError(res, statusOfBodyError(bodyError), true);
+        // body-parser は本文を読む前に誤りを返すことがある（Content-Encoding が identity でないときなど）。
+        // 本文が残っていれば、本文を読む前の拒否と同じく読み捨てて接続を残す
+        sendError(
+          req,
+          res,
+          statusOfBodyError(bodyError),
+          req.complete ? 'close' : 'discard-unread'
+        );
         return;
       }
       bodyConsumed = true;
@@ -220,7 +313,7 @@ export function mountUploadRoutes(app: Express, deps: UploadRouteDeps): void {
       const received = await service.completeReceive(slotId, buffer, contentLength ?? -1);
       receiving = false;
       if (!received.ok) {
-        sendError(res, received.status);
+        sendError(req, res, received.status, 'keep');
         return;
       }
       res.status(200).set('Cache-Control', 'no-store').json({
@@ -239,7 +332,7 @@ export function mountUploadRoutes(app: Express, deps: UploadRouteDeps): void {
         error instanceof Error ? error : new Error('Non-Error thrown in connector upload'),
         fields
       );
-      sendError(res, 500, !bodyConsumed);
+      sendError(req, res, 500, bodyConsumed ? 'keep' : 'discard-unread');
     }
   };
 

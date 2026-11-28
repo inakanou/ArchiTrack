@@ -228,7 +228,7 @@
   - _Boundary: UploadSlotService, UploadRoutes_
   - _Requirements: 3.6, 9.4, 9.5, 9.6, 9.7_
 
-- [ ] 5.4 公開の origin からアップロードの受け口へ届くように nginx を設定する
+- [x] 5.4 公開の origin からアップロードの受け口へ届くように nginx を設定する
   - 受け口の振り分け（本文 11MB、本文を貯めずに中継、経路の文字の検査、JSON の 413）を足す
   - nginx の設定の検査が通り、試験の環境の公開の origin から受け口へファイルを上げられ、11MB を超える本文が JSON の 413 になることを確かめた状態になる
   - _Depends: 3.3, 5.3_
@@ -406,5 +406,6 @@
 - 4.6：`createReceivedQuotationTools(deps)` は received-quotation-tools.ts にあり、7 で `{guard, receivedQuotationService}` を渡す。6.x の register_received_quotation も同じファイルに足す。一覧は Service が全件を返すので、操作の側で submittedAt desc → id asc に並べてから切る（design 485）。明細行は sortOrder → id。一覧の欄には、要件の欄に加えて name・estimateRequestId・readingConfirmedAt・total を返す
 - 5.1：UploadSlotService は backend/src/connector/upload/upload-slot.service.ts。issue は Result を返し、IssuedUploadSlot に token を持つ（5.2 が 1 回だけ返す）。claim は仮置きのファイルが無ければ CLAIMED から FAILED にする（design の図に無い遷移。FAILED の行は 5.5 が普通に消す）。storage は今 Pick<get|delete> で、5.3 で upload を足す。publicOrigin は connectorConfig.publicOrigin を渡す。consume は claim が成功したときだけ呼ぶ。backend の `npm run lint` の glob は引用されておらず深いファイルを拾わないので、新しいファイルはパスを明示して lint する
 - 5.2：create_upload_slot は `createUploadTools({guard, uploadSlotService})`（backend/src/connector/tools/upload-tools.ts）で、7 で `new UploadSlotService({prisma, storage, auditLogService, publicOrigin: connectorConfig.publicOrigin})` を渡す。contentType は schemas/received-quotation.schema.ts の `as const` の ALLOWED_MIME_TYPES で z.enum にした（サービスの定数と同じ値であることを単体の試験で確かめる）。トークンは data.uploadToken に 1 回だけ出す。tools/list に enum が出るかは 7 で確かめる
-- 5.3：受け口は backend/src/connector/upload/upload.routes.ts の `mountUploadRoutes`。ConnectorDeps に必須の `upload: {uploadSlotService, rateLimit}` を足した（試験の手助けは connector-mcp-client.ts の `createConnectorUploadDeps`）。順は 回数制限 → beginReceive（本文を読む前）→ 経路だけの express.raw（inflate:false）→ completeReceive。本文を読み切る前の拒否と 500 は Connection: close を付ける。401 はトークンが無いときだけで、違うトークンや知らない識別子は同じ 404。空の本文と gzip（400）は今は受ける・拒むままで、要件の外。受け口の試験はファイルの中だけで logger を本物に戻し、pino の出力先を見る
+- 5.3：受け口は backend/src/connector/upload/upload.routes.ts の `mountUploadRoutes`。ConnectorDeps に必須の `upload: {uploadSlotService, rateLimit}` を足した（試験の手助けは connector-mcp-client.ts の `createConnectorUploadDeps`）。順は 回数制限 → beginReceive（本文を読む前）→ 経路だけの express.raw（inflate:false）→ completeReceive。本文を読み切る前の拒否と 500 は Connection: close を付けず、上限つきで読み捨ててから keep-alive で返す（5.4 で直した。close で返すと読み残しで RST になり nginx が 502 にする）。401 はトークンが無いときだけで、違うトークンや知らない識別子は同じ 404。空の本文と gzip（400）は今は受ける・拒むままで、要件の外。受け口の試験はファイルの中だけで logger を本物に戻し、pino の出力先を見る
 - 3.3：frontend/nginx.conf に `location = /mcp`（4m・`Host $host`・JSON の 413）と `= /.well-known/oauth-protected-resource/mcp`（1k）を足した。nginx.conf はイメージに焼き込まれるので、試験の環境は frontend を `up -d --build --no-deps frontend` で作り直す。SSE は 1 件で閉じるので proxy_buffering は既定のまま（長く開く流れを足すなら off が要る）。E2E は e2e/specs/integration/connector-public-origin-proxy.spec.ts
+- 5.4：frontend/nginx.conf に `location ~ "^/connector-uploads/[0-9a-f-]{36}$"`（proxy_request_buffering off・11m・JSON の 413）を足した。受け口の早い拒否は `discardUnreadBody`（11MB・5 秒何も来ない・全体 30 秒で destroy。nginx の lingering の既定に合わせた）で読み捨ててから返す。socket.setTimeout(0) は呼ばない（keep-alive の待ちの上限が消えるため）。body-parser の誤りは req.complete で close と読み捨てを分ける。E2E の afterAll は docker exec で仮置きのファイルを消す（docker ps --filter publish=<API のポート>）
