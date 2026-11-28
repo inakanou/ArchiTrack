@@ -149,7 +149,7 @@
 
 - [ ] 4. 読み取りの操作（実行を実 DB で直に確かめる）
 
-- [ ] 4.1 (P) 案件の一覧と詳細の操作を作る
+- [x] 4.1 (P) 案件の一覧と詳細の操作を作る
   - 一覧は画面と同じ検索と状態で絞り込み、閲覧範囲の中だけを 1 回 50 件で返し、続きの手掛かりを付ける。概要は一覧に入れない
   - 詳細は詳細画面と同じ基本の情報と、現場調査と受領見積書の件数を返す
   - 論理削除された案件が一覧にも詳細にも出ず、範囲外の案件の詳細が「存在しない」になり、出力の記録の内容が返されることを統合の試験で確かめた状態になる
@@ -398,3 +398,4 @@
 - 1.5：`QuotationOrigin` の archibench は `externalClientId` を持ち、作成の監査 metadata に `{source:'claude_connector', externalClientId}` を残す（本番で archibench の出所を作るのは connector だけ）。`countSharedOriginals(…)` は二重登録の判定と同じ条件（private `sharedOriginalWhere`）。`findProjectIdOfReceivedQuotation(prisma, id)` は estimate-request-project-scope.middleware.ts にあり、案件の論理削除は見ない（ConnectorGuard が `evaluateProjectAccess` で見る）。`computeOriginalFingerprint`・`ALLOWED_MIME_TYPES`・`MAX_FILE_SIZE` を export
 - 2.1：ConnectorGuard（connector-guard.ts、`CONNECTOR_TOOL_PERMISSIONS` 11 件）は写真 1 枚ごとに `authorize` する（get_survey_photos は ID ごとに呼ぶ）。論理削除された見積依頼は guard では拒まない（設計どおり）。6.2 は `EstimateRequestNotFoundError` を NOT_FOUND に替える（替えないと INTERNAL・再試行可になる）
 - 3.2：`ConnectorDeps` は `{ nodeEnv, tools, prisma }`（app.ts は今 `tools: []`、7 で表を渡す）。step-up の挑戦は `scope="read write"`（同意は読み取りが必須のため。判定は write の有無）。入力の検査は design 511 のとおり SDK が `inputSchema` で行い、誤りは `Input validation error: …<path>: <message>` で返るので、4〜6 の各スキーマは日本語の message を持たせる。主体は AuthInfo を鍵の WeakMap で渡す。試験の手助けは backend/src/__tests__/integration/connector-mcp-client.ts（同意の流れでトークンを得て SSE を読む）
+- 4.1：作りは `createProjectTools(deps)`（backend/src/connector/tools/project-tools.ts）。スキーマは同じ所の project-tools.schemas.ts で、日本語の message と、知らない欄を伝える error map を持つ。ProjectService.buildOrderBy は、どの並びでも最後に `{id:'asc'}` を足す（2026-11-28 の利用者の判断で design 108 の例外）。一覧の操作の同点は id の昇順で決まる。判定の後に対象が消えたら、各 Service の NotFound を NOT_FOUND に替える

@@ -873,10 +873,21 @@ export class ProjectService {
    * - 6.5: ソート可能フィールドに営業担当者・工事担当者を追加
    * - Task 21.5: buildOrderByメソッドにリレーションソートケースを追加
    *
+   * どの並びでも二番目に ID の昇順を置き、主の並びの同点の順を決める。
+   * 主の並びは変えないため画面の並びは変わらない。offset でページを送る一覧
+   * （claude-connector の list_projects の続きの手掛かり）で、ページの間の重なりと抜けを防ぐ
+   *
    * @param sort - ソート入力（フィールドとオーダー）
-   * @returns Prisma orderByオブジェクト
+   * @returns Prisma orderByの配列（主の並び、ID の昇順）
    */
-  private buildOrderBy(sort: SortInput): Prisma.ProjectOrderByWithRelationInput {
+  private buildOrderBy(sort: SortInput): Prisma.ProjectOrderByWithRelationInput[] {
+    return [this.buildPrimaryOrderBy(sort), { id: 'asc' }];
+  }
+
+  /**
+   * 主の並び（ソートフィールドとリレーションのエイリアス）
+   */
+  private buildPrimaryOrderBy(sort: SortInput): Prisma.ProjectOrderByWithRelationInput {
     const { sort: field, order } = sort;
 
     switch (field) {

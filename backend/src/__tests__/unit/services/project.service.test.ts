@@ -632,7 +632,7 @@ describe('ProjectService', () => {
       // Assert
       expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { name: 'asc' },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
         })
       );
     });
@@ -661,7 +661,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { tradingPartner: { name: 'asc' } },
+            orderBy: [{ tradingPartner: { name: 'asc' } }, { id: 'asc' }],
           })
         );
       });
@@ -681,7 +681,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { tradingPartner: { name: 'desc' } },
+            orderBy: [{ tradingPartner: { name: 'desc' } }, { id: 'asc' }],
           })
         );
       });
@@ -701,7 +701,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { salesPerson: { displayName: 'asc' } },
+            orderBy: [{ salesPerson: { displayName: 'asc' } }, { id: 'asc' }],
           })
         );
       });
@@ -721,7 +721,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { salesPerson: { displayName: 'desc' } },
+            orderBy: [{ salesPerson: { displayName: 'desc' } }, { id: 'asc' }],
           })
         );
       });
@@ -741,7 +741,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { constructionPerson: { displayName: 'asc' } },
+            orderBy: [{ constructionPerson: { displayName: 'asc' } }, { id: 'asc' }],
           })
         );
       });
@@ -761,7 +761,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { constructionPerson: { displayName: 'desc' } },
+            orderBy: [{ constructionPerson: { displayName: 'desc' } }, { id: 'asc' }],
           })
         );
       });
@@ -777,7 +777,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { status: 'asc' },
+            orderBy: [{ status: 'asc' }, { id: 'asc' }],
           })
         );
       });
@@ -793,7 +793,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { createdAt: 'desc' },
+            orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
           })
         );
       });
@@ -809,7 +809,7 @@ describe('ProjectService', () => {
         // Assert
         expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            orderBy: { updatedAt: 'asc' },
+            orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
           })
         );
       });
@@ -1556,7 +1556,7 @@ describe('ProjectService', () => {
               lte: expect.any(Date),
             },
           }),
-          orderBy: { createdAt: 'asc' },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         })
       );
     });

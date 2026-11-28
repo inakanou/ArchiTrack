@@ -106,6 +106,7 @@ graph TB
   - connector の層が、許可の判定と出力の記録を、すべての操作で 1 か所の手順（`runTool`）として強制する
   - 業務の規則は既存のサービスに任せる
 - 業務の境界：業務のサービスへの改修は、受領見積書の 2 点と export の追加だけにする
+  - 例外：`ProjectService.buildOrderBy` に `id` の二番目の並び（昇順）を足す。続きを取る時の順を決めるためで、主の並びは変えないので画面の並びは変わらない（2026-11-28 の利用者の判断）
 - 守る既存の形：
   - 経路の factory と deps の型（`createExternalAppResourceRoutes(auth, registry)` と同じ形）
   - 共有インスタンスの取得口
