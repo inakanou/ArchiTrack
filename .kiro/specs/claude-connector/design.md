@@ -547,6 +547,7 @@ export interface ResultBudget {
 - 画面用のトークンは `protect` の検証で 401 になる（1.4。user-authentication 51.3）
 - `ConnectorConfig`：`resourceUrl`（`OAUTH_RESOURCE_URL`）から公開の origin とホスト名を作る
   - `NODE_ENV` が `development`・`test` 以外（本番と staging の `production` も、未設定も含む）で origin が `https:` でなければ、`ConnectorConfigError` を投げて起動を止める（9.11）
+  - 資源の URL の経路が窓口の `/mcp`（`MCP_PATH`）と完全に一致しなければ（末尾の `/` つきも含む）、環境によらず `ConnectorConfigError` を投げて起動を止める。窓口と保護されたリソースの情報は固定の経路に載り、401 の `resource_metadata` は資源の URL の経路から作るため、食い違うと Claude が窓口を見つけられない（9.11 に関連する設計の補い。要件 9.11 の本文が求めるのは https の検査だけ）。問い合わせとフラグメントは、外部アプリの設定の正規形の検査が先に拒む
   - アップロード先の URL はこの origin から作る（9.3）
 - `protect` の回数制限は、initialize・notifications・tools/list を含むすべての POST を利用者の枠（1 分 120 回）で数える。Claude が会話の初めに送る 2〜3 回はこの枠に入る。まとめて返す操作で、1 回の作業の要求の数を抑える
 
@@ -756,7 +757,26 @@ export interface UploadSlotService {
 ```
 
 ##### State Management
-- 状態：`ISSUED` → `RECEIVING` → `UPLOADED` ⇄ `CLAIMED` → `CONSUMED`。`RECEIVING` → `FAILED` もある
+- 状態：`ISSUED` → `RECEIVING` → `UPLOADED` ⇄ `CLAIMED` → `CONSUMED`。`RECEIVING` → `FAILED` と `CLAIMED` → `FAILED` もある。後始末では、どの状態の行も `FAILED` を経てから消す
+
+```mermaid
+stateDiagram-v2
+    [*] --> ISSUED
+    ISSUED --> RECEIVING: beginReceive
+    RECEIVING --> UPLOADED: completeReceive
+    RECEIVING --> FAILED: 受け取りの失敗
+    UPLOADED --> CLAIMED: claim
+    CLAIMED --> UPLOADED: release（登録の失敗・取り出しの一時の失敗）
+    CLAIMED --> FAILED: claim で仮置きのファイルが無い
+    CLAIMED --> CONSUMED: consume
+    ISSUED --> FAILED: 後始末
+    UPLOADED --> FAILED: 後始末
+    CONSUMED --> FAILED: 後始末
+    FAILED --> [*]: 後始末（仮置きを消してから行を消す）
+```
+
+- `CLAIMED` → `FAILED`：`claim` で仮置きのファイルが無ければ、もう使えない（1 回限り）ので `FAILED` にし、`UPLOAD_SLOT_UNAVAILABLE` を返す。取り出しの一時の失敗（例外）は `release` で `UPLOADED` に戻す
+- 後始末（`purgeExpired`）：対象の行（発行から 1 時間を過ぎ、`CLAIMED` の 5 分の間でないもの）は、状態によらず条件つきの更新でいったん `FAILED` にしてから、仮置きのファイルを消し、行を消す。`FAILED` にすることで、その後の使用と受け取りの完了を通さない。ファイルを消せなければ `FAILED` の行を残し、次の回に消す。図の「後始末」の矢印は、`RECEIVING`・`CLAIMED`（5 分を過ぎたもの）・`FAILED` の行にも同じく当たる
 - 同時の受け取りと使用は、条件つきの更新（行の状態の比較）で 1 つだけが勝つ
 - `RECEIVING` のまま止まった行（接続が切れたなど）は、もう受け取らない。後始末が 1 時間の後に消す。利用者は新しいアップロード先を発行し直す
 

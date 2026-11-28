@@ -307,7 +307,10 @@ export function createConnectorGuard(deps: ConnectorGuardDeps): ConnectorGuard {
 
 /**
  * 共有の PrismaClient・RBACService（画面の requirePermission と同じ権限キャッシュ）・
- * ProjectScopeService で組み立てた判定の部品を返す。呼び出しの時点で共有のものを引く
+ * ProjectScopeService で組み立てた判定の部品を返す。共有のものは、この関数を呼んだ時点で 1 回だけ解決する。
+ * app.ts は組み立ての時（起動の時）に 1 回だけ呼び、全ての要求で同じ部品を使う。判定の部品は要求ごとの状態を持たず、
+ * 権限の変更は RBAC のキャッシュの世代で次の操作から効き、Redis のクライアントは RBACService が呼び出しの時点で解決するため、
+ * 要求ごとに作り直す必要はない（design の ConnectorGuard「要求に依存しない」・要件2.6）
  */
 export function getSharedConnectorGuard(): ConnectorGuard {
   return createConnectorGuard({

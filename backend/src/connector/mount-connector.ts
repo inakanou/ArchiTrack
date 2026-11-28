@@ -47,7 +47,7 @@ import { ExportAuditService } from '../services/export-audit.service.js';
 import { getSharedProjectScopeService } from '../services/project-scope.service.js';
 import logger from '../utils/logger.js';
 import { mountUploadRoutes, type UploadRouteDeps } from './upload/upload.routes.js';
-import { resolveConnectorConfig } from './connector-config.js';
+import { MCP_PATH, resolveConnectorConfig } from './connector-config.js';
 import type { ConnectorRequestInfo, RegisteredTool } from './connector.types.js';
 import { createConnectorAuthInfo, createConnectorServerFactory } from './mcp-server-factory.js';
 import {
@@ -56,7 +56,7 @@ import {
   PROTECTED_RESOURCE_METADATA_PATH,
 } from './protected-resource-metadata.js';
 
-export const MCP_PATH = '/mcp';
+export { MCP_PATH };
 
 /** /mcp の本文の上限（4 MiB。nginx の `client_max_body_size 4m` と同じ） */
 export const MCP_MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;

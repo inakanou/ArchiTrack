@@ -1080,6 +1080,29 @@ backend/
 │   │   ├── progress-export.service.ts # 出来高エクスポート（Excel/PDF出力）
 │   │   ├── cost.service.ts # 原価管理（原価集計・分析）
 │   │   └── monthly-close.service.ts # 月次締め処理（締め・解除・履歴管理）
+│   ├── connector/         # Claude のコネクタ（MCP の窓口 /mcp。claude-connector。外部アプリの設定がある環境だけで載る）
+│   │   ├── mount-connector.ts # 窓口と保護されたリソースの情報を Express へ載せる根（mountConnector）
+│   │   ├── connector-config.ts # 資源の URL（OAUTH_RESOURCE_URL）から公開の origin・ホスト名を解決し、https と経路 /mcp を検査する
+│   │   ├── protected-resource-metadata.ts # 保護されたリソースの情報（RFC 9728）
+│   │   ├── mcp-server-factory.ts # 要求ごとに McpServer を作り、操作を登録する
+│   │   ├── run-tool.ts    # すべての操作が通る共通の手順（範囲・判定・記録・エラー）
+│   │   ├── connector-guard.ts # 権限→閲覧範囲→親の一致の判定（要求に依存しない）
+│   │   ├── result-budget.ts # 結果の大きさの計測と詰め方、続きの手掛かり
+│   │   ├── tool-errors.ts # 操作のエラーの文と、例外の安全な変換
+│   │   ├── annotation-summary.ts # 保存された注釈の要約
+│   │   ├── photo-renderer.ts # 返す写真の画像の選択と縮小
+│   │   ├── connector.types.ts # 共通の型
+│   │   ├── tools/         # 操作の定義（*-tools.ts と入力のスキーマ *-tools.schemas.ts の組）
+│   │   │   ├── connector-tools.ts # 操作の表（createConnectorTools）
+│   │   │   ├── project-tools.ts # 案件の一覧と詳細
+│   │   │   ├── site-survey-tools.ts # 現場調査の一覧・詳細・写真・原寸の URL
+│   │   │   ├── received-quotation-tools.ts # 受領見積書の一覧・詳細・登録
+│   │   │   ├── similar-price-tools.ts # 似た過去単価の検索
+│   │   │   └── upload-tools.ts # アップロード先の発行
+│   │   └── upload/        # 1 回限りのアップロード先
+│   │       ├── upload-slot.service.ts # アップロード先の発行・受け取り・使用・戻し・使用済み・後始末
+│   │       ├── upload.routes.ts # アップロードの受け口（PUT /connector-uploads/:slotId）
+│   │       └── upload-cleanup.job.ts # 使われなかったアップロード先の後始末の定期処理（毎時 40 分）
 │   ├── jobs/              # 定期処理（Bull の繰り返しジョブ）
 │   │   ├── scheduled-job-runner.ts # 繰り返しジョブの登録と実行（キュー scheduled-jobs）
 │   │   ├── expired-token-cleanup.job.ts # 使用済み・期限切れのトークンの消去

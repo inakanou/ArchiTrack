@@ -2,7 +2,7 @@
  * @fileoverview connector の設定の解決の確かめ（claude-connector タスク 1.7）
  *
  * Requirements (claude-connector): 1.6（設定が無効なら窓口を載せない）、9.3（本番・staging はアップロード先を HTTPS でだけ発行）、
- * 9.11（本番・staging で公開の URL が https でなければ起動を止める）
+ * 9.11（本番・staging で公開の URL が https でなければ起動を止める）。資源の URL の経路が窓口の /mcp でなければ起動を止めるのは、9.11 に関連する設計の補い
  * Design: mountConnector と ConnectorConfig（`resolveConnectorConfig`）
  *
  * @requirement claude-connector/REQ-9.3
@@ -117,14 +117,58 @@ describe('resolveConnectorConfig', () => {
     ]);
   });
 
+  it('資源の URL の経路が窓口（/mcp）でなければ ConnectorConfigError を投げて起動を止める', () => {
+    for (const resourceUrl of [
+      'https://api.example.com',
+      'https://api.example.com/',
+      'https://api.example.com/mcp/',
+      'https://api.example.com/MCP',
+      'https://api.example.com/api/mcp',
+      'https://api.example.com/mcp/extra',
+    ]) {
+      const error = captureError(() =>
+        resolveConnectorConfig(resourceUrl, 'https://auth.example.com', 'production')
+      );
+
+      expect(error).toBeInstanceOf(ConnectorConfigError);
+      expect((error as ConnectorConfigError).issues).toEqual([
+        'OAUTH_RESOURCE_URL: 経路を窓口の /mcp にしてください（保護されたリソースの情報と窓口の経路がこの経路に固定されているため）',
+      ]);
+    }
+  });
+
+  it('経路の検査は開発・試験の環境でも行う（http の許可とは別に、経路の食い違いで窓口が見つからなくなるため）', () => {
+    for (const nodeEnv of ['development', 'test']) {
+      expect(() =>
+        resolveConnectorConfig('http://localhost:3000/', 'http://localhost:3000', nodeEnv)
+      ).toThrow(ConnectorConfigError);
+    }
+  });
+
+  it('本番で http かつ経路が違うときは、両方の直し方を返す', () => {
+    const error = captureError(() =>
+      resolveConnectorConfig('http://api.example.com/', 'https://auth.example.com', 'production')
+    );
+
+    expect((error as ConnectorConfigError).issues).toEqual([
+      'OAUTH_RESOURCE_URL: NODE_ENV が development・test 以外では https の URL にしてください',
+      'OAUTH_RESOURCE_URL: 経路を窓口の /mcp にしてください（保護されたリソースの情報と窓口の経路がこの経路に固定されているため）',
+    ]);
+  });
+
   it('エラーの文に設定の値を含めない', () => {
     const error = captureError(() =>
-      resolveConnectorConfig('http://secret-host.example.com/mcp', 'not a url', 'production')
+      resolveConnectorConfig(
+        'http://secret-host.example.com/secret-path',
+        'not a url',
+        'production'
+      )
     );
 
     expect(error).toBeInstanceOf(ConnectorConfigError);
     const text = [(error as Error).message, ...(error as ConnectorConfigError).issues].join('\n');
     expect(text).not.toContain('secret-host');
+    expect(text).not.toContain('secret-path');
     expect(text).not.toContain('not a url');
   });
 });
