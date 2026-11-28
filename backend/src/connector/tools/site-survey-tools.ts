@@ -1,5 +1,5 @@
 /**
- * @fileoverview 現場調査の一覧・詳細・写真の操作（claude-connector タスク 4.2, 4.3）
+ * @fileoverview 現場調査の一覧・詳細・写真・原寸の URL の操作（claude-connector タスク 4.2, 4.3, 4.4）
  *
  * - list_site_surveys：案件の権限と閲覧範囲を判定した後に、画面の一覧と同じ
  *   `SiteSurveyService.findByProjectId` を調査日の新しい順で呼び、現場調査ごとの名称・調査日・写真の枚数を
@@ -24,15 +24,28 @@
  *   - 一覧：返した現場調査の ID と件数
  *   - 詳細・写真：現場調査の ID とその回に返した写真の ID、件数は返した写真の枚数。
  *     写真は画像を外した写真も数え、予算に入らず残した写真は数えない
- * - 原寸の URL の操作（4.4）は、そのタスクがこのファイルに足す
+ * - get_survey_photo_original_urls：写真の原寸を取り出せる 900 秒の期限付き URL を、画面と同じ
+ *   `SignedUrlService.getSignedUrlWithValidation(imageId, userId, 'original', 900)` で写真ごとに発行する（7.1, 7.2）
+ *   - 写真の ID（1〜50 個）を指定したときは、get_survey_photos と同じく ID ごとに指定の現場調査を親として判定し、
+ *     どれかが拒まれれば全体をその誤りにして発行しない（7.4, 2.5）。結果は指定の順
+ *   - ID を省いたときは、現場調査を読んでその実際の案件で判定し（範囲外の記録と論理削除は ConnectorGuard）、
+ *     全写真を並び順（SURVEY_IMAGE_ORDER_BY）に 1 回 50 枚で返す。続きは `encodeCursor(offset + 50)`
+ *     （`paging: 'list'`）で、手掛かりの鍵は現場調査の ID。現場調査が無いときも権限を先に確かめる
+ *     （権限の無い利用者に、在るか無いかを見せない）
+ *   - 発行の検証で不在・範囲外になれば NOT_FOUND、発行に失敗すれば INTERNAL（再試行可）にし、
+ *     一部の写真だけを返すことはしない。発行の失敗の例外の文には URL を入れない（3.6）
+ *   - R2 の署名付き URL は利用者のトークンなしで取り出せ、期限の後は R2 が拒む（7.3, 7.5）
+ *   - 出力の記録は `connector_original_image_urls`（期限 900 秒の発行だけに使い、種別で期限が決まる。3.3）。
+ *     URL は記録しない
  * - 操作の表（TOOL_DEFINITIONS）への登録はタスク 7 が行う
  *
- * Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7
+ * Requirements: 3.3, 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 7.1, 7.2, 7.3, 7.4, 7.5
  * Design: SiteSurveyTools（Connector / Tools）、ResultBudget（ページ送りと詰め方）、AnnotationSummary、
- *   PhotoRenderer
+ *   PhotoRenderer、ExportAudit
  */
 
 import type { AnnotationService } from '../../services/annotation.service.js';
+import type { SignedUrlService } from '../../services/signed-url.service.js';
 import type { SiteSurveyService, SurveyImageInfo } from '../../services/site-survey.service.js';
 import { summarizeAnnotations, type AnnotationSummary } from '../annotation-summary.js';
 import { CONNECTOR_TOOL_PERMISSIONS, type ConnectorGuard } from '../connector-guard.js';
@@ -60,9 +73,12 @@ import { defineTool } from '../run-tool.js';
 import { createToolError } from '../tool-errors.js';
 import {
   getSiteSurveyInputSchema,
+  getSurveyPhotoOriginalUrlsInputSchema,
   getSurveyPhotosInputSchema,
   listSiteSurveysInputSchema,
+  SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS,
   type GetSiteSurveyInput,
+  type GetSurveyPhotoOriginalUrlsInput,
   type GetSurveyPhotosInput,
   type ListSiteSurveysInput,
 } from './site-survey-tools.schemas.js';
@@ -70,6 +86,10 @@ import {
 export const LIST_SITE_SURVEYS_TOOL_NAME = 'list_site_surveys';
 export const GET_SITE_SURVEY_TOOL_NAME = 'get_site_survey';
 export const GET_SURVEY_PHOTOS_TOOL_NAME = 'get_survey_photos';
+export const GET_SURVEY_PHOTO_ORIGINAL_URLS_TOOL_NAME = 'get_survey_photo_original_urls';
+
+/** 原寸の期限付き URL の期限（秒）。画面の写真の URL と同じ 900 秒（7.2） */
+export const ORIGINAL_URL_EXPIRES_IN_SECONDS = 900;
 
 /** 現場調査の一覧の並び（調査日の新しい順） */
 const SITE_SURVEY_LIST_SORT = { sort: 'surveyDate', order: 'desc' } as const;
@@ -96,6 +116,8 @@ export interface SiteSurveyToolDeps {
   readonly annotationService: Pick<AnnotationService, 'findByImageIds'>;
   /** 写真の画像の選択と縮小（get_survey_photos） */
   readonly photoRenderer: Pick<PhotoRenderer, 'renderBatch'>;
+  /** 原寸の期限付き URL の発行（get_survey_photo_original_urls。画面と同じ検証つき） */
+  readonly signedUrlService: Pick<SignedUrlService, 'getSignedUrlWithValidation'>;
 }
 
 /** 一覧の 1 件（メモは入れない） */
@@ -164,10 +186,35 @@ export interface GetSurveyPhotosResult {
   readonly asOf: string;
 }
 
+/** 原寸の期限付き URL 1 枚 */
+export interface SurveyPhotoOriginalUrl {
+  readonly imageId: string;
+  readonly displayOrder: number;
+  /** 原画像を取り出せる期限付きの URL（利用者のトークンは要らない） */
+  readonly url: string;
+}
+
+export interface GetSurveyPhotoOriginalUrlsResult {
+  readonly siteSurveyId: string;
+  /** この回に発行した URL（ID の指定があれば指定の順、無ければ並び順） */
+  readonly photos: readonly SurveyPhotoOriginalUrl[];
+  /** URL の期限（秒） */
+  readonly expiresInSeconds: typeof ORIGINAL_URL_EXPIRES_IN_SECONDS;
+  /** 調査の写真の総数（ID を省いたときだけ） */
+  readonly total?: number;
+  /** 続きがあるときだけ（ID を省いたときだけ） */
+  readonly nextCursor?: string;
+  readonly asOf: string;
+}
+
 export interface SiteSurveyToolDefinitions {
   readonly listSiteSurveys: ToolDefinition<ListSiteSurveysInput, ListSiteSurveysResult>;
   readonly getSiteSurvey: ToolDefinition<GetSiteSurveyInput, GetSiteSurveyResult>;
   readonly getSurveyPhotos: ToolDefinition<GetSurveyPhotosInput, GetSurveyPhotosResult>;
+  readonly getSurveyPhotoOriginalUrls: ToolDefinition<
+    GetSurveyPhotoOriginalUrlsInput,
+    GetSurveyPhotoOriginalUrlsResult
+  >;
 }
 
 /** @db.Date の調査日を YYYY-MM-DD にする */
@@ -463,12 +510,156 @@ export function createSiteSurveyToolDefinitions(
     },
   };
 
-  return { listSiteSurveys, getSiteSurvey, getSurveyPhotos };
+  /**
+   * 写真の原寸の期限付き URL を、指定の順に発行する。検証で不在・範囲外になれば null（NOT_FOUND）、
+   * 発行に失敗すれば例外（共通の手順が INTERNAL にする）。一部の写真だけを返さない
+   */
+  async function issueOriginalUrls(
+    images: readonly SurveyImageInfo[],
+    ctx: ConnectorCallContext
+  ): Promise<readonly SurveyPhotoOriginalUrl[] | null> {
+    const photos: SurveyPhotoOriginalUrl[] = [];
+    for (const image of images) {
+      const issued = await deps.signedUrlService.getSignedUrlWithValidation(
+        image.id,
+        ctx.principal.userId,
+        'original',
+        ORIGINAL_URL_EXPIRES_IN_SECONDS
+      );
+      if (!issued.success) {
+        if (issued.error === 'GENERATION_FAILED') {
+          // 文に URL・格納先を入れない（3.6）
+          throw new Error('Failed to issue a signed URL for a survey photo original');
+        }
+        // 判定の後に消えた写真や、閲覧範囲から外れた写真は、不在として扱う
+        return null;
+      }
+      photos.push({ imageId: image.id, displayOrder: image.displayOrder, url: issued.url });
+    }
+    return photos;
+  }
+
+  const getSurveyPhotoOriginalUrls: ToolDefinition<
+    GetSurveyPhotoOriginalUrlsInput,
+    GetSurveyPhotoOriginalUrlsResult
+  > = {
+    name: GET_SURVEY_PHOTO_ORIGINAL_URLS_TOOL_NAME,
+    title: '現場調査の写真の原寸の URL',
+    description: `現場調査の写真の原画像を取り出せる期限付きの URL を、1 回に ${SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS} 枚までまとめて返す。URL の期限は ${ORIGINAL_URL_EXPIRES_IN_SECONDS} 秒（expiresInSeconds）で、取り出しにトークンは要らない。PC の側の手順で取り出すためのもので、画像は会話に返さない。imageIds（get_site_survey の結果の imageId、1〜${SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS} 個）を指定すればその順に、省けば調査の全写真を並び順に返し、続きは nextCursor を cursor に渡して取る（範囲：読み取り）`,
+    scope: 'read',
+    inputSchema: getSurveyPhotoOriginalUrlsInputSchema,
+    annotations: READ_ANNOTATIONS,
+
+    async execute(
+      input: GetSurveyPhotoOriginalUrlsInput,
+      ctx: ConnectorCallContext
+    ): Promise<ToolOutcome<GetSurveyPhotoOriginalUrlsResult>> {
+      const permission = CONNECTOR_TOOL_PERMISSIONS.get_survey_photo_original_urls;
+      let images: readonly SurveyImageInfo[];
+      let projectId: string;
+      let total: number | undefined;
+      let nextCursor: string | undefined;
+
+      if (input.imageIds !== undefined) {
+        // 写真ごとに親の一致を判定し、1 枚でも拒まれれば全体を拒む（7.4, 2.5）
+        for (const imageId of input.imageIds) {
+          const decision = await deps.guard.authorize(ctx, permission, {
+            kind: 'surveyImage',
+            siteSurveyId: input.siteSurveyId,
+            imageId,
+          });
+          if (!decision.allowed) {
+            return { ok: false, error: decision.error };
+          }
+        }
+        const detail = await deps.siteSurveyService.findById(input.siteSurveyId);
+        // 判定の後に論理削除された現場調査や、消えた写真も、不在として扱う
+        if (detail === null) {
+          return { ok: false, error: createToolError('NOT_FOUND') };
+        }
+        const imagesById = new Map(detail.images.map((image) => [image.id, image]));
+        const picked: SurveyImageInfo[] = [];
+        for (const imageId of input.imageIds) {
+          const image = imagesById.get(imageId);
+          if (image === undefined) {
+            return { ok: false, error: createToolError('NOT_FOUND') };
+          }
+          picked.push(image);
+        }
+        images = picked;
+        projectId = detail.projectId;
+      } else {
+        const detail = await deps.siteSurveyService.findById(input.siteSurveyId);
+        if (detail === null) {
+          // 権限の無い利用者には、現場調査が在るか無いかを見せない
+          const decision = await deps.guard.requirePermission(ctx, permission);
+          return {
+            ok: false,
+            error: decision.allowed ? createToolError('NOT_FOUND') : decision.error,
+          };
+        }
+        // 現場調査をその実際の案件で判定する（範囲外の記録と論理削除の確認は ConnectorGuard）
+        const decision = await deps.guard.authorize(ctx, permission, {
+          kind: 'siteSurvey',
+          projectId: detail.projectId,
+          siteSurveyId: detail.id,
+        });
+        if (!decision.allowed) {
+          return { ok: false, error: decision.error };
+        }
+
+        const budget = createResultBudget({
+          tool: GET_SURVEY_PHOTO_ORIGINAL_URLS_TOOL_NAME,
+          target: { siteSurveyId: input.siteSurveyId },
+          paging: 'list',
+        });
+        const decoded = budget.decodeCursor(input.cursor);
+        if (!decoded.ok) {
+          return { ok: false, error: decoded.error };
+        }
+        const offset = decoded.value;
+        // 写真は並び順（SURVEY_IMAGE_ORDER_BY）で読まれている
+        images = detail.images.slice(offset, offset + SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS);
+        projectId = detail.projectId;
+        total = detail.images.length;
+        if (offset + SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS < total) {
+          nextCursor = budget.encodeCursor(offset + SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS);
+        }
+      }
+
+      const issued = await issueOriginalUrls(images, ctx);
+      if (issued === null) {
+        return { ok: false, error: createToolError('NOT_FOUND') };
+      }
+      const photoIds = issued.map((photo) => photo.imageId);
+
+      return {
+        ok: true,
+        data: {
+          siteSurveyId: input.siteSurveyId,
+          photos: issued,
+          expiresInSeconds: ORIGINAL_URL_EXPIRES_IN_SECONDS,
+          ...(total !== undefined ? { total } : {}),
+          ...(nextCursor !== undefined ? { nextCursor } : {}),
+          asOf: ctx.now.toISOString(),
+        },
+        // 期限は記録の種別で決まる（3.3）。URL は記録しない
+        export: {
+          kind: 'connector_original_image_urls',
+          projectId,
+          targetIds: [input.siteSurveyId, ...photoIds],
+          itemCount: photoIds.length,
+        },
+      };
+    },
+  };
+
+  return { listSiteSurveys, getSiteSurvey, getSurveyPhotos, getSurveyPhotoOriginalUrls };
 }
 
 /**
  * 操作の表（タスク 7）に収める形にした現場調査の操作。
- * 並びは list_site_surveys, get_site_survey, get_survey_photos
+ * 並びは list_site_surveys, get_site_survey, get_survey_photos, get_survey_photo_original_urls
  */
 export function createSiteSurveyTools(deps: SiteSurveyToolDeps): readonly RegisteredTool[] {
   const definitions = createSiteSurveyToolDefinitions(deps);
@@ -476,5 +667,6 @@ export function createSiteSurveyTools(deps: SiteSurveyToolDeps): readonly Regist
     defineTool(definitions.listSiteSurveys),
     defineTool(definitions.getSiteSurvey),
     defineTool(definitions.getSurveyPhotos),
+    defineTool(definitions.getSurveyPhotoOriginalUrls),
   ];
 }

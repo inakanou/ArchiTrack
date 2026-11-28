@@ -1,11 +1,10 @@
 /**
- * @fileoverview 現場調査の操作の入力のスキーマ（claude-connector タスク 4.2, 4.3）
+ * @fileoverview 現場調査の操作の入力のスキーマ（claude-connector タスク 4.2, 4.3, 4.4）
  *
  * - connector 専用の JSON 向けのスキーマ。文は日本語で、知らない欄は欄の名前を示す
  * - `z.preprocess` は使わない（操作の一覧の JSON Schema への変換を崩さないため）
- * - 4.4 の操作（原寸の URL）のスキーマは、そのタスクがここに足す
  *
- * Requirements: 6.1, 6.2, 6.3
+ * Requirements: 6.1, 6.2, 6.3, 7.1
  * Design: SiteSurveyTools, ToolErrors（入力の検査）
  */
 
@@ -80,3 +79,36 @@ export const getSurveyPhotosInputSchema = z.strictObject(
 );
 
 export type GetSurveyPhotosInput = z.infer<typeof getSurveyPhotosInputSchema>;
+
+/** get_survey_photo_original_urls が 1 回に受ける写真の ID と、1 回に返す URL の上限（design §Connector / Tools） */
+export const SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS = 50;
+
+export const getSurveyPhotoOriginalUrlsInputSchema = z
+  .strictObject(
+    {
+      siteSurveyId: siteSurveyIdField,
+      imageIds: z
+        .array(z.uuid('写真の ID の形が正しくありません'), '写真の ID は配列で指定してください')
+        .min(
+          1,
+          '写真の ID を 1 つ以上指定してください。調査の全写真を取るときは imageIds を省いてください'
+        )
+        .max(
+          SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS,
+          `写真の ID は 1 回に ${SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS} 個までです。残りは次の呼び出しで指定してください`
+        )
+        .refine((ids) => new Set(ids).size === ids.length, '同じ写真の ID が重なっています')
+        .optional()
+        .describe(
+          `写真の ID（get_site_survey の結果の imageId）。1〜${SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS} 個で、この順に返す。省くと調査の全写真を並び順に 1 回 ${SURVEY_PHOTO_ORIGINAL_URLS_MAX_IDS} 枚ずつ返す`
+        ),
+      cursor: cursorField('前の結果の nextCursor。imageIds を省き、同じ siteSurveyId で渡す'),
+    },
+    { error: inputObjectError }
+  )
+  .refine((input) => input.imageIds === undefined || input.cursor === undefined, {
+    message: '続きの手掛かりは imageIds を省いたときだけ渡せます',
+    path: ['cursor'],
+  });
+
+export type GetSurveyPhotoOriginalUrlsInput = z.infer<typeof getSurveyPhotoOriginalUrlsInputSchema>;

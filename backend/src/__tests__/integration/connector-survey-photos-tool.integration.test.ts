@@ -347,6 +347,8 @@ describe('写真をまとめて返す操作（統合・実 DB）', () => {
       siteSurveyService: new SiteSurveyService({ prisma, auditLogService }),
       annotationService: new AnnotationService({ prisma }),
       photoRenderer: createPhotoRenderer({ storage: { get: storageGet } }),
+      // 原寸の URL は connector-survey-photo-original-urls-tool の試験で確かめる
+      signedUrlService: { getSignedUrlWithValidation: vi.fn() },
     };
     tools = createSiteSurveyToolDefinitions(deps);
   }, 120_000);
@@ -544,6 +546,7 @@ describe('写真をまとめて返す操作（統合・実 DB）', () => {
         'list_site_surveys',
         'get_site_survey',
         'get_survey_photos',
+        'get_survey_photo_original_urls',
       ]);
       expect(registered.every((t) => t.scope === 'read')).toBe(true);
 

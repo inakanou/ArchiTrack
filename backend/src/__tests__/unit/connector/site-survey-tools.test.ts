@@ -142,6 +142,7 @@ function depsWith(overrides: {
       findByImageIds: overrides.findByImageIds ?? vi.fn().mockResolvedValue({}),
     },
     photoRenderer: overrides.photoRenderer ?? fakeRenderer(),
+    signedUrlService: { getSignedUrlWithValidation: vi.fn() },
   };
 }
 

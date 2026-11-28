@@ -318,6 +318,8 @@ describe('現場調査の一覧と詳細の操作（統合・実 DB）', () => {
       annotationService: new AnnotationService({ prisma }),
       // 一覧と詳細は画像を返さない（写真の操作は connector-survey-photos-tool の試験で確かめる）
       photoRenderer: createPhotoRenderer({ storage: { get: async () => null } }),
+      // 原寸の URL は connector-survey-photo-original-urls-tool の試験で確かめる
+      signedUrlService: { getSignedUrlWithValidation: vi.fn() },
     };
     tools = createSiteSurveyToolDefinitions(deps);
   });
@@ -618,6 +620,7 @@ describe('現場調査の一覧と詳細の操作（統合・実 DB）', () => {
         'list_site_surveys',
         'get_site_survey',
         'get_survey_photos',
+        'get_survey_photo_original_urls',
       ]);
       expect(registered.every((t) => t.scope === 'read')).toBe(true);
       const [list, detail] = registered;

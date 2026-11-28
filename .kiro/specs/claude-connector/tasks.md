@@ -174,7 +174,7 @@
   - _Depends: 2.1, 2.4, 2.5, 2.6, 4.2_
   - _Requirements: 6.3, 6.4, 6.5, 6.6, 6.7_
 
-- [ ] 4.4 写真の原寸の期限付き URL をまとめて発行する操作を作る
+- [x] 4.4 写真の原寸の期限付き URL をまとめて発行する操作を作る
   - 1 回に最大 50 枚の写真について、閲覧範囲の中の写真にだけ 900 秒の期限付きの URL を発行する。ID を省くと調査の全写真を並び順に返す
   - 発行を出力として記録する（期限は記録の種別で決まる）
   - 発行した URL が利用者のトークンなしで画像を返し、範囲外の写真には発行されないことを統合の試験で確かめた状態になる
@@ -401,3 +401,4 @@
 - 4.1：作りは `createProjectTools(deps)`（backend/src/connector/tools/project-tools.ts）。スキーマは同じ所の project-tools.schemas.ts で、日本語の message と、知らない欄を伝える error map を持つ。ProjectService.buildOrderBy は、どの並びでも最後に `{id:'asc'}` を足す（2026-11-28 の利用者の判断で design 108 の例外）。一覧の操作の同点は id の昇順で決まる。判定の後に対象が消えたら、各 Service の NotFound を NOT_FOUND に替える
 - 4.2：作りは `createSiteSurveyTools`（backend/src/connector/tools/site-survey-tools.ts）。4.3・4.4 はここに足す。SiteSurveyService.findByProjectId も最後に `{id:'asc'}` を足す（2026-11-28 の利用者の判断）。写真の並びは SURVEY_IMAGE_ORDER_BY で、4.4 も同じにする。出力の記録は targetIds=[surveyId, …返した写真ID]、itemCount=写真の枚数で、4.3・4.4 も同じ数え方にする。注釈は findByImageIds でまとめて読む
 - 4.3：get_survey_photos は `SiteSurveyToolDeps.photoRenderer`（必須）を使うので、7 で `createPhotoRenderer({storage})` を組んで渡す。画像の塊と写真の結び付きは並び順だけで示す（説明文に記載）。ID の重なりは refine で拒む。実物の sharp では too_large を起こせないので、6.7 は 2.5 と 4.3 の単体の試験（偽の renderer）で確かめる。9.8 の対象外の登録もこの確かめ方で書く
+- 4.4：get_survey_photo_original_urls は `SiteSurveyToolDeps.signedUrlService`（必須）を使うので、7 で `new SignedUrlService({prisma})` を渡す。ID を省いたときは findById の案件で siteSurvey を 1 回判定し、写真ごとの範囲は getSignedUrlWithValidation が重ねて判定する。URL は結果の data の外（記録・ログ・誤りの文）に出さない
