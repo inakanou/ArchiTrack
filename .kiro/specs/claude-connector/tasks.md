@@ -318,7 +318,7 @@
   - _Boundary: e2e connector-projects_
   - _Requirements: 2.1, 2.4, 3.1, 3.4, 3.7, 5.1, 5.2, 5.3_
 
-- [ ] 9.4 (P) 現場調査と写真の操作を E2E で確かめる
+- [x] 9.4 (P) 現場調査と写真の操作を E2E で確かめる
   - 一覧、写真の多い調査の詳細の続き、注釈ありとなしの写真のまとめ取り、親の食い違いの「存在しない」、原寸の URL のまとめ取りと、トークンなしでの取り出しを確かめる
   - 原寸の URL の結果の期限が 900 秒と示されることを確かめる（ローカルの保存先では URL の期限そのものは測れないため、期限の後の拒否は対象外の 7.3）
   - 結果がどれも 15 万文字以内であることを確かめる
@@ -419,3 +419,4 @@
 - 9.1：/mcp の全体の統合の試験は connector-mcp-full-flow.integration.test.ts（11 の操作 × 4 つの場合 × 2 つの接続、急増の検知、失敗の注入、要求の数）。試験のデータと clientId は流すたびの RUN の印を持つ（同じファイルを並行して流すと、固定の clientId では先に終わった方の後片付けがもう一方のトークンを 401 にした）。急増の検知は setSharedSecurityAnomalyMonitor で閾値と通知の受け手だけを差し替える
 - 9.2：E2E の手助けは e2e/helpers/connector-mcp.ts（postMcp・mcpListTools・mcpCallTool(Raw)・toolResultJson・putConnectorUpload・createUploadSlotFixture・removeStagedUploadFiles。トークンは oauth-consent-flow の connectViaConsent）。9.3〜9.7 はこれを使う。権限と閲覧範囲の変更は画面の API（ロールの権限の付け外し・PUT /api/projects/:id）で行い、キャッシュはその API が消す。管理者は担当者に指定できない。期限切れのトークンは OAuthStoreRecord の expires_at と本文の exp の両方を過去にする。3.3 の spec の手元の send はまだ手助けにまとめていない
 - 9.3：get_project は estimate_request:read が無ければ counts から receivedQuotations を省く（2026-11-28 の利用者の判断。ConnectorGuard.hasPermission は記録も観測もしない）。詳細画面の件数は GET /api/projects/:id/detail-summary（project:read で読める。related-counts は削除の確認用で project:delete が要る）。監査ログの画面は PERMISSION_CHECK_FAILED で絞れないので、新しい順の 20 件から実行者と対象で行を引く。タスク 8 の画面を見る E2E の前に、試験の環境の frontend を作り直す
+- 9.4：監査ログの画面は connector_original_image_urls の記録に「期限: 900 秒」を出す（frontend の audit-log-actions.ts の定数。backend の ORIGINAL_URL_EXPIRES_IN_SECONDS とのずれは E2E が結果の expiresInSeconds と画面の値を突き合わせて見張る）。ローカルの保存先はファイルごとに <key>.meta.json を書くので、E2E の後片付けは本体と .meta.json を消し、作った調査のディレクトリを rmdir する（annotated-thumbnails は共有なので自分のキーだけ）
