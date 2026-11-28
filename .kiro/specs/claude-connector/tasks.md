@@ -140,7 +140,7 @@
   - _Depends: 1.1, 1.4, 2.6, 3.1_
   - _Requirements: 1.1, 1.3, 1.4, 1.7, 2.2, 4.4_
 
-- [ ] 3.3 公開の origin から /mcp と保護されたリソースの情報へ届くように nginx を設定する
+- [x] 3.3 公開の origin から /mcp と保護されたリソースの情報へ届くように nginx を設定する
   - /mcp（本文 4MB、公開のホスト名を backend へ渡す）と、保護されたリソースの情報の振り分けを足す
   - どちらにも既存と同じ経路の文字の検査と、JSON の 413 を置く
   - nginx の設定の検査が通り、試験の環境の公開の origin から 2 つの経路が backend に届き、既存の公開の origin の中継の E2E（oauth-public-origin-proxy）が緑のままであることを確かめた状態になる
@@ -407,3 +407,4 @@
 - 5.1：UploadSlotService は backend/src/connector/upload/upload-slot.service.ts。issue は Result を返し、IssuedUploadSlot に token を持つ（5.2 が 1 回だけ返す）。claim は仮置きのファイルが無ければ CLAIMED から FAILED にする（design の図に無い遷移。FAILED の行は 5.5 が普通に消す）。storage は今 Pick<get|delete> で、5.3 で upload を足す。publicOrigin は connectorConfig.publicOrigin を渡す。consume は claim が成功したときだけ呼ぶ。backend の `npm run lint` の glob は引用されておらず深いファイルを拾わないので、新しいファイルはパスを明示して lint する
 - 5.2：create_upload_slot は `createUploadTools({guard, uploadSlotService})`（backend/src/connector/tools/upload-tools.ts）で、7 で `new UploadSlotService({prisma, storage, auditLogService, publicOrigin: connectorConfig.publicOrigin})` を渡す。contentType は schemas/received-quotation.schema.ts の `as const` の ALLOWED_MIME_TYPES で z.enum にした（サービスの定数と同じ値であることを単体の試験で確かめる）。トークンは data.uploadToken に 1 回だけ出す。tools/list に enum が出るかは 7 で確かめる
 - 5.3：受け口は backend/src/connector/upload/upload.routes.ts の `mountUploadRoutes`。ConnectorDeps に必須の `upload: {uploadSlotService, rateLimit}` を足した（試験の手助けは connector-mcp-client.ts の `createConnectorUploadDeps`）。順は 回数制限 → beginReceive（本文を読む前）→ 経路だけの express.raw（inflate:false）→ completeReceive。本文を読み切る前の拒否と 500 は Connection: close を付ける。401 はトークンが無いときだけで、違うトークンや知らない識別子は同じ 404。空の本文と gzip（400）は今は受ける・拒むままで、要件の外。受け口の試験はファイルの中だけで logger を本物に戻し、pino の出力先を見る
+- 3.3：frontend/nginx.conf に `location = /mcp`（4m・`Host $host`・JSON の 413）と `= /.well-known/oauth-protected-resource/mcp`（1k）を足した。nginx.conf はイメージに焼き込まれるので、試験の環境は frontend を `up -d --build --no-deps frontend` で作り直す。SSE は 1 件で閉じるので proxy_buffering は既定のまま（長く開く流れを足すなら off が要る）。E2E は e2e/specs/integration/connector-public-origin-proxy.spec.ts
