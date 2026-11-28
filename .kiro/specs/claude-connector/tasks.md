@@ -336,11 +336,11 @@
   - _Boundary: e2e connector-prices-quotations_
   - _Requirements: 4.3, 8.1, 8.2, 8.3, 8.4, 11.1, 11.2, 11.3, 11.4_
 
-- [ ] 9.6 (P) アップロード先を E2E で確かめる
+- [x] 9.6 (P) アップロード先を E2E で確かめる
   - 発行、公開の origin の受け口への PUT と SHA-256 の応答、2 度目の PUT の拒否、DB の fixture で期限を過去にしたアップロード先への PUT の拒否、違う種類と大きすぎる本文の拒否、別の利用者の識別子の拒否、範囲外と権限なしでの発行の拒否、発行の監査を確かめる
   - nginx を通した受け口で、本文を読まずに返す拒否（401・404・411・413・415）が 502 ではなくその応答のまま届くことを確かめる
   - 受け口の URL への GET と HEAD でファイルが返らない（404 か 405）ことを確かめる
-  - 発行の結果に、用途・5 分の期限・10MB の上限が示されることを確かめる（用途の縛りの拒否は 9.7 の登録の試験で確かめる）
+  - 発行の結果に 5 分の期限・10MB の上限が示され、用途はアップロード先の行の縛りと説明文で確かめる（結果に用途の欄は置かない。2026-11-28 の利用者の判断。用途の縛りの拒否は 9.7 の登録の試験で確かめる）
   - 各試験に要件の被覆の印を付け、5 回の繰り返しで再試行なしで緑になる状態になる
   - 発行の監査は、監査ログの画面に外部アプリの名称つきで並ぶことで確かめる
   - _Depends: 5.4, 8, 9.2_
@@ -421,3 +421,4 @@
 - 9.3：get_project は estimate_request:read が無ければ counts から receivedQuotations を省く（2026-11-28 の利用者の判断。ConnectorGuard.hasPermission は記録も観測もしない）。詳細画面の件数は GET /api/projects/:id/detail-summary（project:read で読める。related-counts は削除の確認用で project:delete が要る）。監査ログの画面は PERMISSION_CHECK_FAILED で絞れないので、新しい順の 20 件から実行者と対象で行を引く。タスク 8 の画面を見る E2E の前に、試験の環境の frontend を作り直す
 - 9.4：監査ログの画面は connector_original_image_urls の記録に「期限: 900 秒」を出す（frontend の audit-log-actions.ts の定数。backend の ORIGINAL_URL_EXPIRES_IN_SECONDS とのずれは E2E が結果の expiresInSeconds と画面の値を突き合わせて見張る）。ローカルの保存先はファイルごとに <key>.meta.json を書くので、E2E の後片付けは本体と .meta.json を消し、作った調査のディレクトリを rmdir する（annotated-thumbnails は共有なので自分のキーだけ）
 - 9.5：入力の誤りは SDK の `Input validation error: Invalid arguments for tool <名>: <欄>: <理由>` の文で返り、E2E はこれを丸ごと比べる（SDK を上げて文が変わると赤になる）。画面の GET /api/quotations/:id は削除された見積依頼の配下も 200 で返す（estimate-request の欠け。申し送り）ので、その場合だけ画面と比べない。画面の似た単価 API は知らない欄を読み捨てる
+- 9.6：発行の結果に用途の欄は置かない（tasks の 9.6 の文を直した）。監査ログの画面は CONNECTOR_UPLOAD_ISSUED の記録に metadata.expiresAt を ja-JP の日時で「期限」として出す（E2E のブラウザは timezoneId を Asia/Tokyo に固定して比べる）。9.10 は受け口の PUT では起こせない（PUT は利用者を見ない）ので、同僚の登録で確かめる。R2_PUBLIC_URL を設定すると仮置きのキーが公開の URL で読める恐れがあり、本番の起動時の検査は未実装（申し送り）
