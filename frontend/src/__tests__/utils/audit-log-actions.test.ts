@@ -263,6 +263,52 @@ describe('監査ログの詳細の外部アプリの欄（claude-connector 要�
   });
 });
 
+describe('原寸の URL の発行の記録の期限（claude-connector 要件3.3・7.2。2026-11-28 の利用者の判断）', () => {
+  const connectorKinds = [
+    'connector_project_list',
+    'connector_project_detail',
+    'connector_site_survey_list',
+    'connector_site_survey_detail',
+    'connector_survey_images',
+    'connector_similar_prices',
+    'connector_received_quotation_list',
+    'connector_received_quotation_detail',
+  ] as const;
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('原寸の URL の発行の記録は、出力の種別の次に期限 900 秒を出す（記録の形は変えない）', () => {
+    expect(
+      getAuditLogDetailItems({
+        metadata: {
+          kind: 'connector_original_image_urls',
+          projectId: 'project-1',
+          externalClientId: 'claude-connector',
+          externalAppName: 'Claude',
+        },
+      })
+    ).toEqual([
+      { label: '出力の種別', value: '外部アプリでの調査写真の原寸のURL' },
+      { label: '期限', value: '900 秒' },
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+    ]);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it.each(connectorKinds)('%s の出力の記録には期限を出さない', (kind) => {
+    expect(
+      getAuditLogDetailItems({ metadata: { kind, externalClientId: 'claude-connector' } })
+    ).not.toContainEqual(expect.objectContaining({ label: '期限' }));
+  });
+
+  it('connector でない出力の記録には期限を出さない', () => {
+    expect(getAuditLogDetailItems({ metadata: { kind: 'site_survey_report_pdf' } })).toEqual([]);
+  });
+});
+
 describe('2FA のバックアップコードの使用の種別', () => {
   /**
    * @requirement user-authentication/REQ-40.3: 2FA検証（バックアップコード）の成功を記録し監査ログ画面で種別の名前で表示できる

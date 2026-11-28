@@ -214,6 +214,30 @@ export const CONNECTOR_EXPORT_KIND_LABELS = {
 
 export type ConnectorExportKind = keyof typeof CONNECTOR_EXPORT_KIND_LABELS;
 
+/**
+ * 期限を固定した URL を発行する connector の出力の種別と、その期限（秒）
+ *
+ * 記録の metadata に期限の欄は無く、種別で期限が決まる（claude-connector design.md 636 行。記録の形は変えない）。
+ * 監査ログの画面は、この種別の記録に期限を表示する（claude-connector 要件3.3。2026-11-28 の利用者の判断）。
+ * 値は backend の ORIGINAL_URL_EXPIRES_IN_SECONDS（backend/src/connector/tools/site-survey-tools.ts。
+ * 画面の写真の URL と同じ 900 秒。要件7.2）と同じにする。backend の値を変えるときはここも変える
+ */
+const CONNECTOR_EXPORT_KIND_EXPIRES_IN_SECONDS: Partial<Record<ConnectorExportKind, number>> = {
+  connector_original_image_urls: 900,
+};
+
+/** connector の出力の種別の期限の表示（例: 「900 秒」）。期限を固定した種別でなければ null */
+function connectorExportKindExpiry(value: unknown): string | null {
+  if (
+    typeof value !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(CONNECTOR_EXPORT_KIND_EXPIRES_IN_SECONDS, value)
+  ) {
+    return null;
+  }
+  const seconds = CONNECTOR_EXPORT_KIND_EXPIRES_IN_SECONDS[value as ConnectorExportKind];
+  return seconds === undefined ? null : `${seconds} 秒`;
+}
+
 /** connector の出力の種別の表示名。connector の種別でなければ null */
 function connectorExportKindLabel(value: unknown): string | null {
   if (
@@ -330,6 +354,7 @@ const AUDIT_LOG_DETAIL_FIELDS: readonly {
  *
  * 付帯情報をそのまま出さず、表示してよい項目（ユーザーエージェント・結果・理由・外部アプリ・範囲）だけを返す。
  * connector の出力の記録は、先頭に出力の種別の表示名を加える（claude-connector 要件3.1）。
+ * 期限を固定した URL の発行の記録は、その次に期限を加える（claude-connector 要件3.3）。
  * 外部アプリは「名称（識別子）」か識別子の 1 つの欄で出す（claude-connector 要件3.7）
  */
 export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLogDetailItem[] {
@@ -342,6 +367,11 @@ export function getAuditLogDetailItems(log: Pick<AuditLog, 'metadata'>): AuditLo
   const connectorKindLabel = connectorExportKindLabel(metadata.kind);
   if (connectorKindLabel !== null) {
     items.push({ label: '出力の種別', value: connectorKindLabel });
+  }
+  // 期限を固定した URL の発行の記録は、種別で決まる期限を出す（claude-connector 要件3.3）
+  const connectorExpiry = connectorExportKindExpiry(metadata.kind);
+  if (connectorExpiry !== null) {
+    items.push({ label: '期限', value: connectorExpiry });
   }
   for (const { label, value: toValue } of AUDIT_LOG_DETAIL_FIELDS) {
     const value = toValue(metadata);

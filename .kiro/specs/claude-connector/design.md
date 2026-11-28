@@ -634,6 +634,7 @@ export function mountConnector(app: Express, mounted: MountedExternalAppOAuth, d
   - R2 の署名付き URL は、利用者のトークンなしで取り出せる（7.5）
   - 期限の後の拒否は R2 が行う（7.3）
   - 出力の記録の種別 `connector_original_image_urls` は期限を 900 秒に固定した発行だけに使い、記録の種別で期限が決まる（3.3。`ExportRecordInput` に期限の欄を足さない）
+  - 監査ログの画面は、この種別の記録に期限 900 秒を表示する（2026-11-28 の利用者の判断。記録の形は変えない）
 - search_similar_prices：`guard.requirePermission('estimate:update')` の後に `SimilarPriceService.search(query, userId)` を呼ぶ。範囲外の伏せ方は同じサービスが行う（8.3）。入力の上限は既存のスキーマと同じ値を使う（8.4）
 - list_received_quotations：`findByProjectId(projectId, { include: 'all' })`。見積依頼の無い受領見積書も含める（11.1, 11.3）
 - get_received_quotation：`findProjectIdOfReceivedQuotation` で親を判定し（論理削除された見積依頼の配下は null で `NOT_FOUND`。11.3）、`findById` と `countSharedOriginals` を呼ぶ

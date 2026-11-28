@@ -139,6 +139,43 @@ describe('connector の出力の種別の表示名（要件3.1）', () => {
   });
 });
 
+describe('原寸の URL の発行の記録の期限（要件3.3・7.2。2026-11-28 の利用者の判断）', () => {
+  const originalUrlsLog: AuditLog = {
+    id: 'original-urls',
+    actorId: 'user-1',
+    actorEmail: 'user@example.com',
+    action: 'DATA_EXPORTED',
+    targetType: 'Project',
+    targetId: 'project-1',
+    metadata: {
+      kind: 'connector_original_image_urls',
+      projectId: 'project-1',
+      externalClientId: 'claude-connector',
+      externalAppName: 'Claude',
+    },
+    ipAddress: '192.0.2.1',
+    createdAt: '2026-11-28T00:00:00.000Z',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('監査ログの画面の行に、期限 900 秒が出る', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue([originalUrlsLog]);
+
+    render(<AuditLogs />);
+
+    const table = await screen.findByRole('table');
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]!).getByText('期限: 900 秒')).toBeInTheDocument();
+  });
+});
+
 describe('Claude 経由の記録の外部アプリの名称（要件3.7）', () => {
   const EXTERNAL_APP_TEXT = '外部アプリ: Claude（claude-connector）';
   const named = { externalAppName: 'Claude' };
