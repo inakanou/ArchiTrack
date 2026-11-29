@@ -8,7 +8,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/client.js';
-import { requirePermission } from '../../../middleware/authorize.middleware.js';
+import {
+  requirePermission,
+  recordPermissionCheckFailure,
+} from '../../../middleware/authorize.middleware.js';
 import { RBACService, getSharedRBACService } from '../../../services/rbac.service.js';
 import getPrismaClient from '../../../db.js';
 import logger from '../../../utils/logger.js';
@@ -547,6 +550,65 @@ describe('requirePermission middleware', () => {
       } finally {
         getClientSpy.mockRestore();
       }
+    });
+  });
+  describe('recordPermissionCheckFailure（claude-connector タスク1.4。要件3.4）', () => {
+    it('外部アプリの識別子を渡したときだけ、metadata に externalClientId を残す', async () => {
+      // Act
+      await recordPermissionCheckFailure(
+        'user-123',
+        'scope:write',
+        '203.0.113.9',
+        'claude-agent',
+        mockPrisma,
+        { externalClientId: 'client-abc' }
+      );
+
+      // Assert
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+        data: {
+          action: 'PERMISSION_CHECK_FAILED',
+          actorId: 'user-123',
+          actorEmail: 'test@example.com',
+          actorDisplayName: 'Test User',
+          targetType: 'Permission',
+          targetId: 'scope:write',
+          metadata: {
+            required: 'scope:write',
+            ip: '203.0.113.9',
+            userAgent: 'claude-agent',
+            externalClientId: 'client-abc',
+          },
+        },
+      });
+    });
+
+    it('外部アプリの識別子を渡さなければ、metadata に externalClientId の鍵を持たない', async () => {
+      // Act
+      await recordPermissionCheckFailure(
+        'user-123',
+        'adr:read',
+        '203.0.113.9',
+        'browser',
+        mockPrisma
+      );
+
+      // Assert
+      const [arg] = vi.mocked(mockPrisma.auditLog.create).mock.calls[0] ?? [];
+      const metadata = (arg as { data: { metadata: Record<string, unknown> } }).data.metadata;
+      expect(metadata).toEqual({ required: 'adr:read', ip: '203.0.113.9', userAgent: 'browser' });
+      expect(metadata).not.toHaveProperty('externalClientId');
+    });
+
+    it('PrismaClient を省略したときは共有のクライアントで記録する', async () => {
+      // Arrange
+      vi.mocked(getPrismaClient).mockReturnValue(mockPrisma);
+
+      // Act
+      await recordPermissionCheckFailure('user-123', 'adr:read', 'unknown', 'unknown');
+
+      // Assert
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -345,6 +345,15 @@ Error: P1001: Can't reach database server
 - **原因2:** データベースが起動していない
   - **解決:** Railway Dashboard > Database > Restart
 
+### Claude のコネクタが使えない（Under Attack Mode）
+
+**症状:** Claude から ArchiTrack のコネクタ（`/mcp`）を呼ぶと拒まれる。PC からアップロード先（`/connector-uploads/<識別子>`）への PUT も通らない。画面は使える
+
+**原因と解決方法:**
+- **原因:** Railway のエッジ（WAF）の Under Attack Mode が入っている。この間はブラウザ以外の要求（Claude の `/mcp`、PC からの PUT）がすべて拒まれるため、**Under Attack Mode の間はコネクタが使えない**
+  - **解決:** 攻撃が収まったら Under Attack Mode を外す。常時の防御ではなく攻撃の最中だけの手段として使い、入れている間はコネクタを使えないことを利用者に知らせる
+- コネクタの窓口とアップロード先の origin は `OAUTH_RESOURCE_URL` で決まる（[環境変数設定](environment-variables.md)の「外部アプリの接続」）。窓口を開く公開のドメインがこの値と食い違っていないかも確かめる
+
 詳細は[トラブルシューティング](troubleshooting.md)を参照してください。
 
 ---

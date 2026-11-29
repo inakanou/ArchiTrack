@@ -62,7 +62,7 @@
 |--------|------|--------|--------------|------|
 | `OAUTH_ALLOWED_CLIENTS` | 許可するアプリの JSON 配列（`clientId`・`clientSecret`（32 文字以上）・`displayName`・`redirectUris`・`tokenEndpointAuthMethod`） | 任意（未設定で無効） | なし | 例: `[{"clientId":"<id>","clientSecret":"<32+ chars>","displayName":"Claude","redirectUris":["https://claude.ai/api/mcp/auth_callback"],"tokenEndpointAuthMethod":"client_secret_post"}]`。本番では戻り先を HTTPS の完全な URL に限る |
 | `OAUTH_ISSUER` | 認可サーバーの発行者（公開オリジン） | **必須**（有効時） | なし | 例: `https://<your-domain>`。末尾の `/` と問い合わせの無い正規形。本番は HTTPS |
-| `OAUTH_RESOURCE_URL` | 外部アプリ用トークンの想定利用者（リソースの URL） | **必須**（有効時） | なし | 例: `https://<your-domain>/mcp`。問い合わせとフラグメントの無い正規形。本番は HTTPS |
+| `OAUTH_RESOURCE_URL` | 外部アプリ用トークンの想定利用者（リソースの URL）。Claude のコネクタの窓口とアップロード先の origin もこの値で決まる | **必須**（有効時） | なし | 例: `https://<your-domain>/mcp`。問い合わせとフラグメントの無い正規形。本番は HTTPS。コネクタは窓口（`/mcp`）をこの URL で公開し、1 回限りのアップロード先の URL（`/connector-uploads/<識別子>`）をこの URL の origin から作る。`NODE_ENV` が `development`・`test` 以外のとき（本番・staging の `production` も、未設定も含む）は https でなければ起動を止める。経路は環境によらず `/mcp` に限る（末尾の `/` も付けない）。窓口と保護されたリソースの情報（`/.well-known/oauth-protected-resource/mcp`）は固定の経路に載るため、経路が違えば起動を止める |
 | `OAUTH_JWKS` | 認可サーバーの署名用の秘密鍵の JWK Set | **必須**（有効時） | なし | `{"keys":[<private-jwk>]}`。`JWT_PRIVATE_KEY` と別の鍵にする。試験専用の鍵は本番で拒否 |
 | `OAUTH_COOKIE_KEYS` | 手続きの Cookie の署名鍵の JSON 配列 | **必須**（有効時） | なし | `["<your-cookie-key>"]`。各 32 文字以上・重複なし。JWT の鍵や `OAUTH_TOKEN_HMAC_KEY` と別にする |
 | `OAUTH_TOKEN_HMAC_KEY` | 保存するトークンの識別子の HMAC 鍵 | **必須**（有効時） | なし | 64 桁の 16 進（`<your-64-char-hex-key>`）。Cookie の鍵と別にする |
@@ -71,6 +71,8 @@
 | `OAUTH_RATE_LIMIT_WINDOW_MS` | 上の 2 つの集計期間（ミリ秒） | 任意 | `60000` | 1000〜86400000 |
 | `EXTERNAL_APP_RATE_LIMIT_MAX` | 外部アプリ用トークンでの要求の利用者ごとの上限（利用者の全ての接続を合算。認証に失敗した要求は数えない） | 任意 | `120` | 1〜100000 |
 | `EXTERNAL_APP_RATE_LIMIT_WINDOW_MS` | 上の集計期間（ミリ秒） | 任意 | `60000` | 1000〜86400000 |
+
+> Claude のコネクタ（`/mcp`）は、`OAUTH_ALLOWED_CLIENTS` を設定した環境だけで載ります。窓口とアップロード先の origin は `OAUTH_RESOURCE_URL` で決まるため、この値の origin には、`/mcp` と `/connector-uploads/` を backend へ中継する公開のドメインを使います。Railway のエッジの Under Attack Mode の間は、ブラウザ以外の要求（Claude の `/mcp`、PC からのアップロード）がすべて拒まれ、コネクタは使えません（[Railway設定](railway-setup.md)の「トラブルシューティング」）。
 
 > 本番（`NODE_ENV` が `development`・`test` 以外）では、`DISABLE_RATE_LIMIT` を設定しても `OAUTH_RATE_LIMIT_*` と `EXTERNAL_APP_RATE_LIMIT_*` の制限は外れません。鍵の値は `backend/.env.example` のプレースホルダーに倣い、実際の値を文書や Git に残さないでください。
 

@@ -159,6 +159,44 @@ model OAuthStoreRecord {
   @@map("oauth_store_records")
 }
 
+// connector の 1 回限りのアップロード先の状態（claude-connector 要件9.2, 9.5）
+// ISSUED → RECEIVING → UPLOADED ⇄ CLAIMED → CONSUMED。RECEIVING → FAILED もある
+enum ConnectorUploadSlotStatus {
+  ISSUED
+  RECEIVING
+  UPLOADED
+  CLAIMED
+  CONSUMED
+  FAILED
+}
+
+// connector の 1 回限りのアップロード先。利用者・案件に属する短命の資格で、発行から 1 時間で後始末が消す
+// トークンの値は保存せず、SHA-256 の 16 進だけを一意の鍵に持つ（要件9.5）
+// 外部キーは置かない。利用者や案件の削除で行が残っても、後始末が消す
+model ConnectorUploadSlot {
+  id          String                    @id @default(uuid())
+  tokenHash   String                    @unique @map("token_hash") // SHA-256 の 16 進
+  userId      String                    @map("user_id")
+  clientId    String                    @map("client_id")
+  projectId   String                    @map("project_id")
+  purpose     String // 'received_quotation_original'
+  fileName    String                    @map("file_name") // 255 字まで
+  contentType String                    @map("content_type")
+  status      ConnectorUploadSlotStatus @default(ISSUED)
+  sizeBytes   Int?                      @map("size_bytes")
+  sha256      String?
+  storageKey  String?                   @map("storage_key")
+  issuedAt    DateTime                  @default(now()) @map("issued_at")
+  expiresAt   DateTime                  @map("expires_at") // 発行 + 5 分（要件9.2）
+  uploadedAt  DateTime?                 @map("uploaded_at")
+  claimedAt   DateTime?                 @map("claimed_at")
+  consumedAt  DateTime?                 @map("consumed_at")
+
+  @@index([issuedAt])
+  @@index([userId, status])
+  @@map("connector_upload_slots")
+}
+
 model Role {
   id          String   @id @default(uuid())
   name        String   @unique

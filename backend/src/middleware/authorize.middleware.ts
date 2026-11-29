@@ -125,21 +125,36 @@ export function requirePermission(
 }
 
 /**
+ * 権限チェック失敗の記録に添える任意の識別（claude-connector 要件3.4）
+ */
+export interface PermissionCheckFailureOptions {
+  /** 外部アプリ（Claude のコネクタ等）の client_id。渡したときだけ metadata に残す */
+  externalClientId?: string;
+}
+
+/**
  * 権限チェック失敗を監査ログに記録
+ *
+ * Express の要求に依存しない。画面の経路（requirePermission）と、要求を持たない経路
+ * （claude-connector の操作の判定）が同じ形で記録するために共有する（要件21.7、claude-connector 要件3.4）。
+ * 記録の失敗は例外を投げない
  *
  * @param actorId - アクターID（ユーザーID）
  * @param requiredPermission - 必要な権限
  * @param ip - IPアドレス
  * @param userAgent - User-Agent
- * @param prismaClient - PrismaClientインスタンス
+ * @param prismaClient - PrismaClientインスタンス（省略時は共有のクライアント）
+ * @param options - 任意の識別（外部アプリの識別子）
  */
-async function recordPermissionCheckFailure(
+export async function recordPermissionCheckFailure(
   actorId: string,
   requiredPermission: string,
   ip: string,
   userAgent: string,
-  prismaClient: PrismaClient
+  prismaClient: PrismaClient = getPrismaClient(),
+  options: PermissionCheckFailureOptions = {}
 ): Promise<void> {
+  const { externalClientId } = options;
   try {
     await prismaClient.auditLog.create({
       data: {
@@ -153,6 +168,7 @@ async function recordPermissionCheckFailure(
           required: requiredPermission,
           ip,
           userAgent,
+          ...(externalClientId !== undefined ? { externalClientId } : {}),
         },
       },
     });

@@ -15,14 +15,14 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync, statSync } from 'fs';
 import { mkdtemp, readdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { createHash } from 'crypto';
 import { join, resolve } from 'path';
 import request from 'supertest';
 import { validateEnv } from '../../config/env.js';
-import type { PrismaClient } from '../../generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 
 // 環境変数を初期化（モジュールインポート前に実行）
 validateEnv();
@@ -40,6 +40,7 @@ import {
 import {
   DuplicateOriginalError,
   ReadingConfirmedAtInvalidError,
+  ReceivedQuotationConflictError,
 } from '../../errors/receivedQuotationError.js';
 import { LocalStorageProvider } from '../../storage/local-storage.provider.js';
 import { AuditLogService } from '../../services/audit-log.service.js';
@@ -2506,7 +2507,7 @@ describe('Received Quotation & Status API Integration Tests', () => {
           name: `経路の受領見積書_${suffix}`,
           submittedAt: new Date('2026-11-21T00:00:00.000Z'),
           lineItems: [{ name: '経路の明細', sortOrder: 0, quantity: 2, unitPrice: 1500 }],
-          origin: { kind: 'archibench', readingConfirmedAt },
+          origin: { kind: 'archibench', readingConfirmedAt, externalClientId: 'client-001' },
           ...extra,
         },
         testUserId
@@ -3163,6 +3164,197 @@ describe('Received Quotation & Status API Integration Tests', () => {
       expect(updated.name).toBe(`日時の記録_更新_${suffix}`);
       expect(updated.createdAt.getTime()).toBe(created.createdAt.getTime());
       expect(updated.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
+    });
+  });
+
+  /**
+   * 確定しなかった作成と差し替えで、その処理で送ったファイルを残さない（Requirement 14.8、タスク127.1）。
+   * 実際の DB のトランザクションを、コールバックを最後まで流した後に失敗させて巻き戻す（確定の失敗の模擬）。
+   * ストレージは一時ディレクトリの LocalStorageProvider で、送った格納先を控える包みを通す（送信が実際に
+   * 起きたことと、その格納先にファイルが残らないことを確かめるため）
+   */
+  describe('確定しなかった作成と差し替えのファイル（実 DB・ローカルのストレージ、Requirement 14.8）', () => {
+    const COMMIT_FAILURE = '確定の失敗（取り除きの検証）';
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    let committingService: ReceivedQuotationService;
+    let uncommittedService: ReceivedQuotationService;
+    let storageRoot: string;
+    let uploadedKeys: string[];
+    const createdIds: string[] = [];
+
+    const pdfOf = (content: string, originalName = '確定の検証.pdf') => {
+      const buffer = Buffer.from(`%PDF-1.4 ${content} ${suffix}`);
+      return { buffer, originalName, mimeType: 'application/pdf', size: buffer.length };
+    };
+
+    /** ストレージに置かれているファイル（格納先からの相対の道筋。メタデータのファイルを含む） */
+    const storedFiles = async (): Promise<string[]> => {
+      const entries = await readdir(storageRoot, { recursive: true });
+      return entries
+        .map((entry) => entry.toString())
+        .filter((entry) => statSync(join(storageRoot, entry)).isFile())
+        .sort();
+    };
+
+    const createIn = (
+      via: ReceivedQuotationService,
+      name: string,
+      file: ReturnType<typeof pdfOf>
+    ) =>
+      via.create(
+        { kind: 'estimateRequest', estimateRequestId: testEstimateRequestId },
+        {
+          origin: { kind: 'screen' },
+          name,
+          submittedAt: new Date('2026-11-27T00:00:00.000Z'),
+          file,
+        },
+        testUserId
+      );
+
+    beforeAll(async () => {
+      storageRoot = await mkdtemp(join(tmpdir(), 'rq-uncommitted-'));
+      const localStorage = new LocalStorageProvider({ basePath: storageRoot });
+      await localStorage.initialize();
+      const recordingStorage = new Proxy(localStorage, {
+        get(target, property) {
+          if (property === 'upload') {
+            return (...args: Parameters<StorageProvider['upload']>) => {
+              uploadedKeys.push(args[0]);
+              return target.upload(...args);
+            };
+          }
+          const value: unknown = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      committingService = new ReceivedQuotationService({
+        prisma,
+        storageProvider: recordingStorage,
+        auditLogService: new AuditLogService({ prisma }),
+      });
+      // 本物のトランザクションでコールバックを流し終えてから失敗させ、確定させずに巻き戻す
+      const uncommittedPrisma = new Proxy(prisma, {
+        get(target, property) {
+          if (property === '$transaction') {
+            return (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+              target.$transaction(async (tx) => {
+                await fn(tx);
+                throw new Error(COMMIT_FAILURE);
+              });
+          }
+          const value: unknown = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      uncommittedService = new ReceivedQuotationService({
+        prisma: uncommittedPrisma,
+        storageProvider: recordingStorage,
+        auditLogService: new AuditLogService({ prisma }),
+      });
+    });
+
+    beforeEach(() => {
+      uploadedKeys = [];
+    });
+
+    afterAll(async () => {
+      await prisma.receivedQuotation.deleteMany({ where: { id: { in: createdIds } } });
+      await rm(storageRoot, { recursive: true, force: true });
+    });
+
+    /**
+     * @requirement estimate-request/REQ-14.8
+     */
+    it('確定しなかった作成は、送ったファイルをストレージに残さず、受領見積書も残さない', async () => {
+      const name = `確定しない作成_${suffix}`;
+      const filesBefore = await storedFiles();
+
+      await expect(createIn(uncommittedService, name, pdfOf('確定しない作成'))).rejects.toThrow(
+        COMMIT_FAILURE
+      );
+
+      // 送信は実際に起きていた
+      expect(uploadedKeys).toHaveLength(1);
+      expect(existsSync(join(storageRoot, uploadedKeys[0]!))).toBe(false);
+      expect(await storedFiles()).toEqual(filesBefore);
+      expect(await prisma.receivedQuotation.count({ where: { name } })).toBe(0);
+    });
+
+    /**
+     * @requirement estimate-request/REQ-14.8
+     */
+    it.each([
+      ['別のファイル名', '差し替え後.pdf'],
+      ['同じファイル名', '確定の検証.pdf'],
+    ])(
+      '確定しなかった差し替え（%s）は、送ったファイルを残さず、差し替え前のファイルと行を残す',
+      async (label, replacementName) => {
+        const original = pdfOf(`差し替え前_${label}`);
+        const { quotation } = await createIn(
+          committingService,
+          `差し替えの検証_${label}_${suffix}`,
+          original
+        );
+        createdIds.push(quotation.id);
+        const rowBefore = await prisma.receivedQuotation.findUniqueOrThrow({
+          where: { id: quotation.id },
+        });
+        const oldPath = rowBefore.filePath!;
+        const filesBefore = await storedFiles();
+        uploadedKeys = [];
+
+        await expect(
+          uncommittedService.update(
+            quotation.id,
+            { file: pdfOf(`差し替え後_${label}`, replacementName) },
+            rowBefore.updatedAt,
+            testUserId
+          )
+        ).rejects.toThrow(COMMIT_FAILURE);
+
+        expect(uploadedKeys).toHaveLength(1);
+        expect(uploadedKeys[0]).not.toBe(oldPath);
+        expect(existsSync(join(storageRoot, uploadedKeys[0]!))).toBe(false);
+        expect(await storedFiles()).toEqual(filesBefore);
+        // 差し替え前のファイルは同じ内容で残り、行も変わらない
+        expect(readFileSync(join(storageRoot, oldPath)).equals(original.buffer)).toBe(true);
+        expect(
+          await prisma.receivedQuotation.findUniqueOrThrow({ where: { id: quotation.id } })
+        ).toEqual(rowBefore);
+      }
+    );
+
+    /**
+     * @requirement estimate-request/REQ-14.8
+     */
+    it('楽観的排他の競合で拒んだ差し替えは、ファイルを送らず、差し替え前のファイルと行を残す', async () => {
+      const original = pdfOf('競合の差し替え前');
+      const { quotation } = await createIn(committingService, `競合の検証_${suffix}`, original);
+      createdIds.push(quotation.id);
+      const rowBefore = await prisma.receivedQuotation.findUniqueOrThrow({
+        where: { id: quotation.id },
+      });
+      const filesBefore = await storedFiles();
+      uploadedKeys = [];
+
+      await expect(
+        committingService.update(
+          quotation.id,
+          { file: pdfOf('競合の差し替え後', '競合.pdf') },
+          new Date(rowBefore.updatedAt.getTime() - 1000),
+          testUserId
+        )
+      ).rejects.toBeInstanceOf(ReceivedQuotationConflictError);
+
+      expect(uploadedKeys).toEqual([]);
+      expect(await storedFiles()).toEqual(filesBefore);
+      expect(readFileSync(join(storageRoot, rowBefore.filePath!)).equals(original.buffer)).toBe(
+        true
+      );
+      expect(
+        await prisma.receivedQuotation.findUniqueOrThrow({ where: { id: quotation.id } })
+      ).toEqual(rowBefore);
     });
   });
 });

@@ -11,6 +11,7 @@ import React, { useState } from 'react';
 import type { AuditLog, AuditLogFilter, AuditLogAction } from '../types/audit-log.types';
 import {
   CLAUDE_VISION_AUDIT_ACTION_LABELS,
+  CONNECTOR_AUDIT_ACTION_LABELS,
   EXTERNAL_APP_AUDIT_ACTION_LABELS,
   INVITATION_AUDIT_ACTION_LABELS,
   PROJECT_PURGE_AUDIT_ACTION_LABELS,
@@ -73,6 +74,7 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs, loading, error, o
       ...CLAUDE_VISION_AUDIT_ACTION_LABELS,
       ...PROJECT_PURGE_AUDIT_ACTION_LABELS,
       ...EXTERNAL_APP_AUDIT_ACTION_LABELS,
+      ...CONNECTOR_AUDIT_ACTION_LABELS,
     };
     return actionTexts[action] || action;
   };

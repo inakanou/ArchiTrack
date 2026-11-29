@@ -236,6 +236,17 @@ export type FeaturePolicy =
  *     後任へ送る（`.kiro/specs/site-survey/design.md` の当該記録を見よ）。
  */
 export const FEATURE_POLICIES: Readonly<Record<string, FeaturePolicy>> = {
+  'claude-connector': {
+    mode: 'ratchet',
+    maxContradictions: 0,
+    // claude-connector のタスク 9.8（2026-11-28）で新設した。部品表の ToolErrors に 2.3（追跡表の
+    // 「権限が無い」の行）を足し、UploadSlotService の `9.*` を追跡表の番号の列挙へ改めて、
+    // 矛盾 0 件・読めない表記 0 件にした現況の実測ちょうどで固定する
+    minPairs: 14,
+    minTableDeclarations: 16,
+    minDetailDeclarations: 9,
+    reason: '現況で矛盾 0 件。ラチェットで 0 を維持する',
+  },
   'company-info': {
     mode: 'ratchet',
     maxContradictions: 1,

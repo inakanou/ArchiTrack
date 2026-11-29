@@ -37,6 +37,7 @@
 
 import type { Request, RequestHandler } from 'express';
 import getPrismaClient from '../db.js';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import {
   requireProjectScope,
   projectIdFromParam,
@@ -88,6 +89,36 @@ export async function findOwnerOfReceivedQuotation(
     return null;
   }
   return { estimateRequestId: quotation.estimateRequestId, projectId: quotation.projectId };
+}
+
+/**
+ * 受領見積書の ID から案件 ID を引く（claude-connector の 2.5・11.3。connector の操作の親の判定が使う）。
+ * 受領見積書の案件の列、無ければ見積依頼の案件を返す。受領見積書が無いか、受領見積書か見積依頼が
+ * 論理削除されているか、案件が引けなければ null（画面の経路の解決関数と違い、論理削除を区別する）
+ *
+ * @param prisma - 読み取りに使う Prisma のクライアント
+ * @param receivedQuotationId - 受領見積書の ID
+ */
+export async function findProjectIdOfReceivedQuotation(
+  prisma: PrismaClient,
+  receivedQuotationId: string
+): Promise<string | null> {
+  const quotation = await prisma.receivedQuotation.findUnique({
+    where: { id: receivedQuotationId },
+    select: {
+      projectId: true,
+      deletedAt: true,
+      estimateRequest: { select: { projectId: true, deletedAt: true } },
+    },
+  });
+  if (quotation === null || quotation.deletedAt !== null) {
+    return null;
+  }
+  const { estimateRequest } = quotation;
+  if (estimateRequest !== null && estimateRequest.deletedAt !== null) {
+    return null;
+  }
+  return quotation.projectId ?? estimateRequest?.projectId ?? null;
 }
 
 /** 受領見積書の経路の親（`/api/estimate-requests/:id/quotations`）の見積依頼の ID の引数名 */

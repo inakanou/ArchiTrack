@@ -212,6 +212,163 @@ describe('監査ログの詳細の欄に出す付帯情報（要件40.13）', ()
   });
 });
 
+describe('監査ログの詳細の外部アプリの欄（claude-connector 要件3.7）', () => {
+  /**
+   * @requirement claude-connector/REQ-3.7
+   */
+  it.each([
+    ['externalClientId', { externalClientId: 'claude-connector', externalAppName: 'Claude' }],
+    ['clientId', { clientId: 'claude-connector', externalAppName: 'Claude' }],
+  ])('%s と名称があれば「名称（識別子）」を 1 つの欄で出す', (_key, metadata) => {
+    expect(getAuditLogDetailItems({ metadata })).toEqual([
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+    ]);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.7
+   */
+  it.each([
+    ['externalClientId', { externalClientId: 'removed-app' }],
+    ['clientId', { clientId: 'removed-app' }],
+  ])('名称が無ければ %s の識別子だけを出す', (_key, metadata) => {
+    expect(getAuditLogDetailItems({ metadata })).toEqual([
+      { label: '外部アプリ', value: 'removed-app' },
+    ]);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.7
+   */
+  it('外部アプリの欄は他の欄と同じ順の位置に 1 つだけ出す', () => {
+    expect(
+      getAuditLogDetailItems({
+        metadata: {
+          userAgent: 'Mozilla/5.0',
+          externalClientId: 'claude-connector',
+          clientId: 'claude-connector',
+          externalAppName: 'Claude',
+          scopes: ['read'],
+        },
+      })
+    ).toEqual([
+      { label: 'ユーザーエージェント', value: 'Mozilla/5.0' },
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+      { label: '範囲', value: 'read' },
+    ]);
+  });
+
+  it('識別子の無い記録は名称だけがあっても外部アプリの欄を出さない', () => {
+    expect(getAuditLogDetailItems({ metadata: { externalAppName: 'Claude' } })).toEqual([]);
+  });
+});
+
+describe('原寸の URL の発行の記録の期限（claude-connector 要件3.3・7.2。2026-11-28 の利用者の判断）', () => {
+  const connectorKinds = [
+    'connector_project_list',
+    'connector_project_detail',
+    'connector_site_survey_list',
+    'connector_site_survey_detail',
+    'connector_survey_images',
+    'connector_similar_prices',
+    'connector_received_quotation_list',
+    'connector_received_quotation_detail',
+  ] as const;
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('原寸の URL の発行の記録は、出力の種別の次に期限 900 秒を出す（記録の形は変えない）', () => {
+    expect(
+      getAuditLogDetailItems({
+        metadata: {
+          kind: 'connector_original_image_urls',
+          projectId: 'project-1',
+          externalClientId: 'claude-connector',
+          externalAppName: 'Claude',
+        },
+      })
+    ).toEqual([
+      { label: '出力の種別', value: '外部アプリでの調査写真の原寸のURL' },
+      { label: '期限', value: '900 秒' },
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+    ]);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it.each(connectorKinds)('%s の出力の記録には期限を出さない', (kind) => {
+    expect(
+      getAuditLogDetailItems({ metadata: { kind, externalClientId: 'claude-connector' } })
+    ).not.toContainEqual(expect.objectContaining({ label: '期限' }));
+  });
+
+  it('connector でない出力の記録には期限を出さない', () => {
+    expect(getAuditLogDetailItems({ metadata: { kind: 'site_survey_report_pdf' } })).toEqual([]);
+  });
+});
+
+describe('アップロード先の発行の記録の期限（claude-connector 要件3.3。2026-11-28 の利用者の判断）', () => {
+  const expiresAt = '2026-11-28T03:05:00.000Z';
+  const uploadIssuedMetadata = {
+    externalClientId: 'claude-connector',
+    externalAppName: 'Claude',
+    projectId: 'project-1',
+    purpose: 'received_quotation_original',
+    expiresAt,
+    slotId: 'slot-1',
+  };
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('アップロード先の発行の記録は、metadata.expiresAt を画面の日時の表示の形で期限として出す', () => {
+    const items = getAuditLogDetailItems({
+      action: 'CONNECTOR_UPLOAD_ISSUED',
+      metadata: uploadIssuedMetadata,
+    });
+    // 画面の日時の欄（記録の日時）と同じ形（toLocaleString('ja-JP')）
+    const shown = new Date(expiresAt).toLocaleString('ja-JP');
+    expect(items).toEqual([
+      { label: '期限', value: shown },
+      { label: '外部アプリ', value: 'Claude（claude-connector）' },
+    ]);
+    expect(shown).not.toBe(expiresAt);
+    expect(shown).toMatch(/^2026\/11\/2[78] \d{1,2}:\d{2}:\d{2}$/);
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('ほかの種別の記録は、metadata.expiresAt があっても期限を出さない', () => {
+    for (const action of ['DATA_EXPORTED', 'CONSENT_GRANTED', 'PERMISSION_CHECK_FAILED'] as const) {
+      expect(
+        getAuditLogDetailItems({ action, metadata: uploadIssuedMetadata }),
+        action
+      ).not.toContainEqual(expect.objectContaining({ label: '期限' }));
+    }
+    expect(getAuditLogDetailItems({ metadata: uploadIssuedMetadata })).not.toContainEqual(
+      expect.objectContaining({ label: '期限' })
+    );
+  });
+
+  /**
+   * @requirement claude-connector/REQ-3.3
+   */
+  it('アップロード先の発行の記録でも、expiresAt が日時として読めなければ期限を出さない', () => {
+    for (const value of [undefined, '', 'not-a-date', 1234]) {
+      expect(
+        getAuditLogDetailItems({
+          action: 'CONNECTOR_UPLOAD_ISSUED',
+          metadata: { ...uploadIssuedMetadata, expiresAt: value },
+        }),
+        String(value)
+      ).toEqual([{ label: '外部アプリ', value: 'Claude（claude-connector）' }]);
+    }
+  });
+});
+
 describe('2FA のバックアップコードの使用の種別', () => {
   /**
    * @requirement user-authentication/REQ-40.3: 2FA検証（バックアップコード）の成功を記録し監査ログ画面で種別の名前で表示できる

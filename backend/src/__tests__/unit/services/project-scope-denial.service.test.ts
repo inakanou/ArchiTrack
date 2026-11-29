@@ -101,3 +101,36 @@ describe('withSurveyScopeDenialRecording', () => {
     ).resolves.toBe('result');
   });
 });
+
+describe('recordProjectScopeDenied の外部アプリ（claude-connector タスク1.4。要件3.4）', () => {
+  const audit = { createLog: vi.fn().mockResolvedValue({}) };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('文脈に外部アプリの識別子を渡したときだけ、監査の metadata に externalClientId を残す', async () => {
+    await recordProjectScopeDenied(
+      { ...context, externalClientId: 'client-abc' },
+      'user-1',
+      'project-a',
+      audit
+    );
+
+    expect(audit.createLog).toHaveBeenCalledWith({
+      action: 'PROJECT_SCOPE_DENIED',
+      actorId: 'user-1',
+      targetType: 'Project',
+      targetId: 'project-a',
+      metadata: { ...context, externalClientId: 'client-abc' },
+    });
+  });
+
+  it('外部アプリの識別子が無ければ、metadata は今の形のまま（externalClientId の鍵を持たない）', async () => {
+    await recordProjectScopeDenied(context, 'user-1', 'project-a', audit);
+
+    const metadata = audit.createLog.mock.calls[0]?.[0].metadata;
+    expect(metadata).toEqual(context);
+    expect(metadata).not.toHaveProperty('externalClientId');
+  });
+});

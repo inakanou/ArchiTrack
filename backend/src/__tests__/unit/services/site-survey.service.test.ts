@@ -1663,7 +1663,8 @@ describe('SiteSurveyService', () => {
       // Assert
       expect(mockPrisma.siteSurvey.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { surveyDate: 'desc' },
+          // 同点は ID の昇順で決める（主の並びは変えない）
+          orderBy: [{ surveyDate: 'desc' }, { id: 'asc' }],
         })
       );
     });
@@ -1681,7 +1682,8 @@ describe('SiteSurveyService', () => {
       // Assert
       expect(mockPrisma.siteSurvey.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { createdAt: 'asc' },
+          // 同点は ID の昇順で決める（主の並びは変えない）
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         })
       );
     });
@@ -1699,7 +1701,8 @@ describe('SiteSurveyService', () => {
       // Assert
       expect(mockPrisma.siteSurvey.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { updatedAt: 'desc' },
+          // 同点は ID の昇順で決める（主の並びは変えない）
+          orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
         })
       );
     });

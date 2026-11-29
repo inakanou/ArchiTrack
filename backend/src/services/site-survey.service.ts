@@ -637,9 +637,12 @@ export class SiteSurveyService {
     }
 
     // ソート条件の構築（Requirements: 3.4）
-    const orderBy: Prisma.SiteSurveyOrderByWithRelationInput = {
-      [sort.sort]: sort.order,
-    };
+    // 同点（同じ調査日など）は ID の昇順で決め、ページの間で重なりも抜けも作らない。
+    // 主の並びは変えないので画面の並びは変わらない（claude-connector、2026-11-28 の利用者の判断）
+    const orderBy: Prisma.SiteSurveyOrderByWithRelationInput[] = [
+      { [sort.sort]: sort.order },
+      { id: 'asc' },
+    ];
 
     // ページネーション計算（Requirements: 3.1）
     const skip = (pagination.page - 1) * pagination.limit;

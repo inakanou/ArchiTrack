@@ -12607,7 +12607,7 @@
     "/api/v1/audit-logs": {
       "get": {
         "summary": "監査ログ取得",
-        "description": "監査ログを取得（フィルタリング対応）",
+        "description": "監査ログを取得（フィルタリング対応）。外部アプリの設定が有効なとき、外部アプリの識別子\n（metadata.externalClientId または metadata.clientId）が許可の一覧にある記録には、\nmetadata.externalAppName に表示名を添える\n",
         "tags": [
           "Audit Logs"
         ],

@@ -14,6 +14,8 @@
  *   出力は利用者ごとに数える。要件43.4、39.7）
  * - 外部アプリ経由の出力は、サーバー側のコードが入力の `externalClientId` に外部アプリの client ID を渡し、
  *   監査の metadata に残す（タスク77.2、要件51.8）。記録の API の本文では受け付けない
+ * - connector の出力の種別（`connector_*`）はサーバーの内部だけが記録し、記録の API の本文では受け付けない
+ *   （claude-connector タスク1.3、要件3.1・3.3）
  */
 
 import type { IAuditLogService } from '../types/audit-log.types.js';
@@ -29,8 +31,10 @@ import logger from '../utils/logger.js';
 import { captureException } from '../utils/sentry.js';
 import { observeSecurityAnomaly } from './security-anomaly-monitor.service.js';
 
-/** 出力の種別（design.md の ExportKind） */
-export const EXPORT_KINDS = [
+/**
+ * 画面とサーバーの業務機能が記録する出力の種別。`POST /api/v1/audit-logs/exports` の本文で受け付けるのはこの一覧だけ
+ */
+export const REQUESTABLE_EXPORT_KINDS = [
   'site_survey_report_pdf',
   'site_survey_images_zip',
   'quantity_table_pdf',
@@ -52,12 +56,35 @@ export const EXPORT_KINDS = [
   'unit_price_ledger_xlsx',
 ] as const;
 
+/**
+ * Claude 向けの connector の読み取りの操作が記録する出力の種別（claude-connector 要件3.1・3.3）。
+ * サーバーの内部だけが記録し、記録の API の本文では受け付けない。
+ * `connector_original_image_urls` は期限 900 秒に固定した URL の発行だけに使い、種別で期限が決まる
+ */
+export const CONNECTOR_EXPORT_KINDS = [
+  'connector_project_list',
+  'connector_project_detail',
+  'connector_site_survey_list',
+  'connector_site_survey_detail',
+  'connector_survey_images',
+  'connector_original_image_urls',
+  'connector_similar_prices',
+  'connector_received_quotation_list',
+  'connector_received_quotation_detail',
+] as const;
+
+/** 出力の種別（design.md の ExportKind） */
+export const EXPORT_KINDS = [...REQUESTABLE_EXPORT_KINDS, ...CONNECTOR_EXPORT_KINDS] as const;
+
 export type ExportKind = (typeof EXPORT_KINDS)[number];
 
 /** 案件に属さない出力の種別。これ以外の種別は案件の指定を必須とする */
 export const PROJECTLESS_EXPORT_KINDS: readonly ExportKind[] = [
   'audit_log_json',
   'unit_price_ledger_xlsx',
+  // connector の案件の一覧と似た単価の検索（claude-connector 要件3.1）
+  'connector_project_list',
+  'connector_similar_prices',
 ];
 
 /** 監査に書く対象のデータの ID の数の上限（元の数は targetIdCount に残す） */
