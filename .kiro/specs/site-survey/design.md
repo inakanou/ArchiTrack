@@ -1853,6 +1853,10 @@ interface ProjectSurveySummary {
 interface ISurveyService {
   create(input: CreateSurveyInput, actorId: string): Promise<SurveyInfo>;
   findById(id: string): Promise<SurveyDetail | null>;
+  /**
+   * 並びは指定の項目の後に必ず id の昇順を足し、同じ値の現場調査の順を一意に決める
+   * （画面の一覧とコネクタの一覧のページ送りのため。2026-11-28 の利用者の判断、claude-connector タスク 4.2）
+   */
   findByProjectId(
     projectId: string,
     filter: SurveyFilter,
