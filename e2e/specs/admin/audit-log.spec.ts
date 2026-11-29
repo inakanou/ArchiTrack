@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { cleanDatabase, getPrismaClient } from '../../fixtures/database';
 import { createTestUser } from '../../fixtures/auth.fixtures';
 import { API_BASE_URL } from '../../config';
 import { loginViaApi } from '../../helpers/auth-api';
+import { loginAsUser } from '../../helpers/auth-actions';
 
 /**
  * 監査ログとコンプライアンスのE2Eテスト
@@ -284,6 +286,46 @@ test.describe('監査ログとコンプライアンス', () => {
     expect(exportResponse.ok()).toBeTruthy();
     const exportData = await exportResponse.json();
     expect(Array.isArray(exportData)).toBe(true);
+  });
+
+  /**
+   * 要件22.10: 画面の「JSONエクスポート」で落としたファイルが監査ログの JSON になる
+   * （API クライアントが読み込んだ配列をそのままファイルにして `[object Object]` の並びになった既存の不具合の是正）
+   * @requirement user-authentication/REQ-22.10
+   */
+  test('監査ログの画面から落とした JSON のファイルに監査ログの中身が入る', async ({
+    page,
+    request,
+  }) => {
+    const roleName = `Export Download Role ${Date.now()}`;
+    const createResponse = await request.post(`${API_BASE_URL}/api/v1/roles`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      data: { name: roleName, description: 'Role for export download testing' },
+    });
+    expect(createResponse.ok()).toBeTruthy();
+    const createdRole = (await createResponse.json()) as { id: string };
+
+    await loginAsUser(page, 'ADMIN_USER');
+    await page.goto('/admin/audit-logs');
+    const exportButton = page.getByRole('button', { name: 'JSONエクスポート' });
+    await expect(exportButton).toBeEnabled();
+
+    const downloadPromise = page.waitForEvent('download');
+    await exportButton.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^audit-logs-.+\.json$/);
+
+    const filePath = await download.path();
+    const text = readFileSync(filePath, 'utf-8');
+    expect(text).not.toContain('[object Object]');
+    const exported = JSON.parse(text) as Array<{ id: string; action: string; targetId: string }>;
+    expect(Array.isArray(exported)).toBe(true);
+    const roleCreated = exported.find(
+      (log) => log.action === 'ROLE_CREATED' && log.targetId === createdRole.id
+    );
+    expect(roleCreated).toBeDefined();
+    expect(typeof roleCreated?.id).toBe('string');
+    await expect(page.getByText('エクスポートが完了しました')).toBeVisible();
   });
 
   /**
