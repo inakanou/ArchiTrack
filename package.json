@@ -136,7 +136,7 @@
     "ioredis": "^5.10.1",
     "otplib": "^13.6.0",
     "pdfjs-dist": "^6.5.438",
-    "prettier": "^3.9.5",
+    "prettier": "^3.10.1",
     "prisma": "^7.8.0",
     "railway": "3.17.0",
     "tsx": "^4.23.11",
