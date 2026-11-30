@@ -126,7 +126,7 @@
     "@typescript-eslint/parser": "^8.64.0",
     "@vitest/coverage-v8": "^4.1.5",
     "@vitest/ui": "^4.0.8",
-    "autocannon": "^8.0.0",
+    "autocannon": "^9.0.0",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-import": "^2.32.0",
