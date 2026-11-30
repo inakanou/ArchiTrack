@@ -1,26 +1,17 @@
 import { ReactElement } from 'react';
+import { Navigate } from 'react-router-dom';
 
 /**
- * 権限管理コンポーネント
+ * 権限管理の旧 URL（/admin/permissions）
  *
- * システムの権限を管理するページ。
- *
- * ## 機能
- * - 権限一覧の表示
- * - 権限の作成、編集、削除
+ * ロールへの権限の割り当て・取り外しは、ユーザー管理画面の権限タブで行う。
+ * 旧 URL を開いたとき（ブックマークなど）は、そのタブへ移す。
  *
  * ## 要件
  * - REQ-18: 権限管理
- * - REQ-28.39: 権限管理リンククリック → 権限管理画面遷移
+ * - REQ-19: ロールへの権限割り当て
+ * - REQ-28.39: 権限管理リンククリック → ユーザー管理画面の権限タブへ遷移
  */
 export function PermissionManagement(): ReactElement {
-  return (
-    <div data-testid="permission-management" className="space-y-6">
-      <h1 className="text-2xl font-bold text-gray-900">権限管理</h1>
-      <p className="text-gray-600">システムの権限を管理します。</p>
-      <div className="bg-white shadow rounded-lg p-6">
-        <p className="text-gray-500">権限管理機能は今後実装予定です。</p>
-      </div>
-    </div>
-  );
+  return <Navigate to="/admin/users?tab=permissions" replace />;
 }

@@ -11,6 +11,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { UserManagement } from '../../pages/UserManagement';
 import { ApiError, apiClient } from '../../api/client';
 
@@ -86,7 +87,11 @@ function mockGet(rolesResponses: Array<RoleRow[] | Error>) {
 /** ロールタブを開き、manager の編集ダイアログを開く */
 async function openManagerEditDialog() {
   const user = userEvent.setup();
-  render(<UserManagement />);
+  render(
+    <MemoryRouter initialEntries={['/admin/users']}>
+      <UserManagement />
+    </MemoryRouter>
+  );
   await user.click(screen.getByLabelText('ロールタブ'));
   await user.click(await screen.findByLabelText('managerを編集'));
   const dialog = screen.getByRole('dialog');

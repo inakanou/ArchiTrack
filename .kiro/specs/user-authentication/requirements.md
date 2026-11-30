@@ -737,8 +737,8 @@ JWT（JSON Web Token）ベースの認証方式を採用し、招待制のユー
 
 36. WHEN 招待管理リンクがクリックされる THEN Frontend Serviceは招待管理画面へ遷移しなければならない
 37. WHEN ユーザー管理リンクがクリックされる THEN Frontend Serviceはユーザー管理画面へ遷移しなければならない
-38. WHEN ロール管理リンクがクリックされる THEN Frontend Serviceはロール管理画面へ遷移しなければならない
-39. WHEN 権限管理リンクがクリックされる THEN Frontend Serviceは権限管理画面へ遷移しなければならない
+38. WHEN ロール管理リンクがクリックされる THEN Frontend Serviceはユーザー管理画面のロールタブ（`/admin/users?tab=roles`）へ遷移しなければならない（2026-11-30 改訂: ロールの管理はユーザー管理画面のロールタブで行う。旧 URL の `/admin/roles` も同じタブへ移す）
+39. WHEN 権限管理リンクがクリックされる THEN Frontend Serviceはユーザー管理画面の権限タブ（`/admin/users?tab=permissions`）へ遷移しなければならない（2026-11-30 改訂: ロールへの権限の割り当ては権限タブで行う。旧 URL の `/admin/permissions` も同じタブへ移す）
 40. WHEN 監査ログリンクがクリックされる THEN Frontend Serviceは監査ログ画面へ遷移しなければならない
 
 ##### ログアウト

@@ -8,7 +8,8 @@
  * 要件21: 権限チェック機能
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
 import type {
   Role,
@@ -27,6 +28,25 @@ type VersionedRole = Role & { updatedAt?: string };
  * ロールの更新の要求。要件25.8: 任意で楽観的ロックの版 `expectedUpdatedAt` を添える
  */
 type UpdateRoleRequest = UpdateRoleInput & { expectedUpdatedAt?: string };
+
+/**
+ * GET /api/v1/roles/:id/permissions の応答の 1 件（要件19.4）
+ */
+interface RolePermissionResponse {
+  permissionId: string;
+  resource: string;
+  action: string;
+  description: string;
+}
+
+/**
+ * 画面のタブ。URL の `?tab=` で開くタブを指定できる（要件28.38・28.39: 管理メニューのロール管理・権限管理から開く）
+ */
+type Tab = 'users' | 'roles' | 'permissions';
+
+function readTab(value: string | null): Tab {
+  return value === 'roles' || value === 'permissions' ? value : 'users';
+}
 
 /**
  * 応答から版（updatedAt）を取り出す。文字列でなければ null
@@ -122,9 +142,12 @@ function roleDeleteFailureMessage(error: unknown): string {
 }
 
 export function UserManagement() {
-  // タブ選択
-  type Tab = 'users' | 'roles' | 'permissions';
-  const [activeTab, setActiveTab] = useState<Tab>('users');
+  // タブ選択。URL の `?tab=` を正とし、タブを押したら URL も替える（再読み込み・戻るで同じタブを開く）
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = readTab(searchParams.get('tab'));
+  const setActiveTab = (tab: Tab) => {
+    setSearchParams(tab === 'users' ? {} : { tab }, { replace: true });
+  };
 
   // ユーザー管理
   const [users, setUsers] = useState<UserWithRoles[]>([]);
@@ -152,6 +175,9 @@ export function UserManagement() {
   const [permissionsLoading, setPermissionsLoading] = useState(true);
   const [selectedRole, setSelectedRole] = useState<string>('');
   const [rolePermissions, setRolePermissions] = useState<Permission[]>([]);
+  const [rolePermissionsLoading, setRolePermissionsLoading] = useState(false);
+  // 最後に割り当て済みの権限を要求したロール。古いロールの応答が後から届いても上書きしない
+  const latestRolePermissionsRequest = useRef('');
 
   // メッセージ・エラー
   const [error, setError] = useState('');
@@ -412,34 +438,50 @@ export function UserManagement() {
   };
 
   /**
-   * ロールの権限一覧を取得
+   * ロールの割り当て済みの権限を取得する（要件19.4: GET /api/v1/roles/:id/permissions）
+   *
+   * ロールを選び直したときは前のロールの一覧を消して読み込み中を出す。追加・削除の後の読み直しは一覧を出したまま行う
    */
-  /* v8 ignore start - 権限管理の関数群はAPI連携が必要でテスト困難 */
-  const fetchRolePermissions = async (roleId: string) => {
+  const fetchRolePermissions = async (roleId: string, options: { initial?: boolean } = {}) => {
+    latestRolePermissionsRequest.current = roleId;
+    if (options.initial) {
+      setRolePermissions([]);
+      setRolePermissionsLoading(true);
+    }
     try {
-      // ロールの詳細から権限を取得
-      // （注: 実際のAPIエンドポイントに応じて調整が必要）
-      const role = roles.find((r) => r.id === roleId);
-      if (role) {
-        // 簡易実装: 全権限から選択済みをフィルタ
-        // 実運用ではGET /api/v1/roles/:id/permissionsを実装すべき
-        setRolePermissions([]);
+      const data = await apiClient.get<RolePermissionResponse[]>(
+        `/api/v1/roles/${encodeURIComponent(roleId)}/permissions`
+      );
+      if (latestRolePermissionsRequest.current !== roleId) {
+        return;
       }
+      setRolePermissions(
+        data.map((rp) => ({
+          id: rp.permissionId,
+          resource: rp.resource,
+          action: rp.action,
+          description: rp.description,
+        }))
+      );
     } catch {
-      setMessage('権限一覧を取得できませんでした');
+      if (latestRolePermissionsRequest.current !== roleId) {
+        return;
+      }
+      setRolePermissions([]);
+      setMessage('割り当て済みの権限を取得できませんでした');
+    } finally {
+      if (latestRolePermissionsRequest.current === roleId) {
+        setRolePermissionsLoading(false);
+      }
     }
   };
 
   /**
    * ロールに権限を追加
    */
+  // 追加・削除のボタンはロールを選んだ後にだけ出るので、selectedRole は空でない
   const handleAddPermissionToRole = async (permissionId: string) => {
     setMessage('');
-    if (!selectedRole) {
-      setMessage('ロールを選択してください');
-      return;
-    }
-
     try {
       await apiClient.post(`/api/v1/roles/${selectedRole}/permissions`, {
         permissionId,
@@ -456,10 +498,6 @@ export function UserManagement() {
    */
   const handleRemovePermissionFromRole = async (permissionId: string) => {
     setMessage('');
-    if (!selectedRole) {
-      return;
-    }
-
     if (!confirm('この権限を削除してもよろしいですか？')) {
       return;
     }
@@ -472,13 +510,15 @@ export function UserManagement() {
       setMessage('権限削除に失敗しました');
     }
   };
-  /* v8 ignore stop */
 
   useEffect(() => {
     if (selectedRole) {
-      fetchRolePermissions(selectedRole);
+      fetchRolePermissions(selectedRole, { initial: true });
+    } else {
+      latestRolePermissionsRequest.current = '';
+      setRolePermissions([]);
+      setRolePermissionsLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRole]);
 
   return (
@@ -901,7 +941,20 @@ export function UserManagement() {
                 割り当て済み権限
               </h3>
 
-              {rolePermissions.length === 0 && (
+              {rolePermissionsLoading && (
+                <div
+                  style={{
+                    textAlign: 'center',
+                    padding: '2rem',
+                    color: '#6b7280',
+                    marginBottom: '2rem',
+                  }}
+                >
+                  読み込み中...
+                </div>
+              )}
+
+              {!rolePermissionsLoading && rolePermissions.length === 0 && (
                 <div
                   style={{
                     textAlign: 'center',
@@ -916,8 +969,7 @@ export function UserManagement() {
                 </div>
               )}
 
-              {/* v8 ignore start - rolePermissions条件分岐と権限表示 */}
-              {rolePermissions.length > 0 && (
+              {!rolePermissionsLoading && rolePermissions.length > 0 && (
                 <div
                   style={{
                     marginBottom: '2rem',
@@ -958,7 +1010,6 @@ export function UserManagement() {
                   ))}
                 </div>
               )}
-              {/* v8 ignore stop */}
 
               <h3
                 style={{
@@ -970,7 +1021,6 @@ export function UserManagement() {
                 利用可能な権限
               </h3>
 
-              {/* v8 ignore next 10 - ローディング状態の条件分岐 */}
               {permissionsLoading && (
                 <div
                   style={{
@@ -983,8 +1033,8 @@ export function UserManagement() {
                 </div>
               )}
 
-              {/* v8 ignore start - 利用可能な権限の条件分岐と表示 */}
-              {!permissionsLoading && permissions.length > 0 && (
+              {/* 割り当て済みの読み込み中は、割り当て済みの権限を足せないよう出さない（要件19.2） */}
+              {!permissionsLoading && !rolePermissionsLoading && permissions.length > 0 && (
                 <div
                   style={{
                     display: 'flex',
@@ -1014,7 +1064,6 @@ export function UserManagement() {
                     ))}
                 </div>
               )}
-              {/* v8 ignore stop */}
             </>
           )}
         </div>
