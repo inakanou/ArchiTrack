@@ -3356,5 +3356,88 @@ describe('Received Quotation & Status API Integration Tests', () => {
         await prisma.receivedQuotation.findUniqueOrThrow({ where: { id: quotation.id } })
       ).toEqual(rowBefore);
     });
+
+    /**
+     * ストレージがファイルを書いた後に失敗を返したとき（ローカルのストレージの付帯の書き込みの失敗や、R2 の
+     * 応答の喪失）も、送り先の格納先を取り除く（Requirement 14.8 の残り）。送信の戻り値を待ってから格納先を
+     * 控える形では、書いたファイルが残っていた
+     *
+     * @requirement estimate-request/REQ-14.8
+     */
+    describe('ストレージが書き込みの後に失敗を返したとき', () => {
+      const WRITE_THEN_FAIL = '書き込みの後の送信の失敗';
+      let writeThenFailService: ReceivedQuotationService;
+
+      beforeAll(() => {
+        const localStorage = new LocalStorageProvider({ basePath: storageRoot });
+        const writeThenFailStorage = new Proxy(localStorage, {
+          get(target, property) {
+            if (property === 'upload') {
+              return async (...args: Parameters<StorageProvider['upload']>) => {
+                uploadedKeys.push(args[0]);
+                await target.upload(...args);
+                throw new Error(WRITE_THEN_FAIL);
+              };
+            }
+            const value: unknown = Reflect.get(target, property);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+        writeThenFailService = new ReceivedQuotationService({
+          prisma,
+          storageProvider: writeThenFailStorage,
+          auditLogService: new AuditLogService({ prisma }),
+        });
+      });
+
+      it('作成は、書いたファイルをストレージに残さず、受領見積書も残さない', async () => {
+        const name = `書き込みの後の失敗の作成_${suffix}`;
+        const filesBefore = await storedFiles();
+
+        await expect(
+          createIn(writeThenFailService, name, pdfOf('書き込みの後の失敗の作成'))
+        ).rejects.toThrow(WRITE_THEN_FAIL);
+
+        expect(uploadedKeys).toHaveLength(1);
+        expect(existsSync(join(storageRoot, uploadedKeys[0]!))).toBe(false);
+        expect(await storedFiles()).toEqual(filesBefore);
+        expect(await prisma.receivedQuotation.count({ where: { name } })).toBe(0);
+      });
+
+      it('差し替えは、書いたファイルを残さず、差し替え前のファイルと行を残す', async () => {
+        const original = pdfOf('書き込みの後の失敗の差し替え前');
+        const { quotation } = await createIn(
+          committingService,
+          `書き込みの後の失敗の差し替え_${suffix}`,
+          original
+        );
+        createdIds.push(quotation.id);
+        const rowBefore = await prisma.receivedQuotation.findUniqueOrThrow({
+          where: { id: quotation.id },
+        });
+        const filesBefore = await storedFiles();
+        uploadedKeys = [];
+
+        await expect(
+          writeThenFailService.update(
+            quotation.id,
+            { file: pdfOf('書き込みの後の失敗の差し替え後', '書き込みの後.pdf') },
+            rowBefore.updatedAt,
+            testUserId
+          )
+        ).rejects.toThrow(WRITE_THEN_FAIL);
+
+        expect(uploadedKeys).toHaveLength(1);
+        expect(uploadedKeys[0]).not.toBe(rowBefore.filePath);
+        expect(existsSync(join(storageRoot, uploadedKeys[0]!))).toBe(false);
+        expect(await storedFiles()).toEqual(filesBefore);
+        expect(readFileSync(join(storageRoot, rowBefore.filePath!)).equals(original.buffer)).toBe(
+          true
+        );
+        expect(
+          await prisma.receivedQuotation.findUniqueOrThrow({ where: { id: quotation.id } })
+        ).toEqual(rowBefore);
+      });
+    });
   });
 });

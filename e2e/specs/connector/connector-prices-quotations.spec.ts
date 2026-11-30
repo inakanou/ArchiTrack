@@ -42,8 +42,8 @@
  *   画面と比べない
  * - 同じ指紋の件数は、同じ案件の中だけを数える（閲覧範囲は案件の単位。design の get_received_quotation）。
  *   閲覧範囲の外の案件の同じ指紋が数えられないことを確かめる
- * - 削除された見積依頼の配下の受領見積書は、画面の詳細の API（GET /api/quotations/:id）では今も 200 で返る
- *   （画面の一覧には出ない）。connector は 11.3 のとおり存在しないと返すので、この場合だけ画面の詳細とは比べない
+ * - 削除された見積依頼の配下の受領見積書は、画面の詳細の API（GET /api/quotations/:id）も 404 を返す
+ *   （estimate-request の Requirement 14.9。2026-12-01 の是正の前は 200 で返り、ここだけ画面の詳細と比べていなかった）
  */
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -984,6 +984,7 @@ test.describe('connector の似た単価と受領見積書の読み取りの操�
    * @requirement claude-connector/REQ-11.2
    * @requirement claude-connector/REQ-11.3
    * @requirement claude-connector/REQ-11.4
+   * @requirement estimate-request/REQ-14.9
    */
   test('受領見積書の一覧と詳細は画面と同じ値を返し、論理削除と削除された見積依頼の配下は出ず、同じ指紋の件数は閲覧範囲の中だけを数え、明細行の多い詳細は続きで全件が取れる', async ({
     page,
@@ -1274,11 +1275,15 @@ test.describe('connector の似た単価と受領見積書の読み取りの操�
         `get_received_quotation（${label}）`
       );
     }
-    // 画面の詳細も論理削除された受領見積書を出さない（削除された見積依頼の配下は、画面では案件の受領見積書の
-    // 一覧に出ないことだけが同じで、上の一覧の比べで確かめた）
-    const deletedOnScreen = await page.request.get(`${API_BASE_URL}/api/quotations/${deleted.id}`, {
-      headers: screen,
-    });
-    expect(deletedOnScreen.status(), '画面の詳細（論理削除された受領見積書）').toBe(404);
+    // 画面の詳細も、論理削除された受領見積書と削除された見積依頼の配下を出さない（estimate-request の 14.9）
+    for (const [label, quotationId] of [
+      ['論理削除された受領見積書', deleted.id],
+      ['削除された見積依頼の配下', underDeletedRequest.id],
+    ] as const) {
+      const onScreen = await page.request.get(`${API_BASE_URL}/api/quotations/${quotationId}`, {
+        headers: screen,
+      });
+      expect(onScreen.status(), `画面の詳細（${label}）`).toBe(404);
+    }
   });
 });

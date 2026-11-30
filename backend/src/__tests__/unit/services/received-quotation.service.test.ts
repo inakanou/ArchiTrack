@@ -535,6 +535,61 @@ describe('ReceivedQuotationService', () => {
       expect(result).toBeNull();
     });
 
+    describe('論理削除された見積依頼の配下（Requirement 14.9）', () => {
+      const row = (estimateRequest: { deletedAt: Date | null } | null) => ({
+        id: 'rq-001',
+        estimateRequestId: estimateRequest === null ? null : 'er-001',
+        projectId: 'project-001',
+        name: 'テスト受領見積書',
+        submittedAt: new Date('2026-01-23'),
+        filePath: null,
+        fileName: null,
+        fileMimeType: null,
+        fileSize: null,
+        createdAt: new Date('2026-01-23T00:00:00Z'),
+        updatedAt: new Date('2026-01-23T00:00:00Z'),
+        deletedAt: null,
+        lineItems: [],
+        estimateRequest,
+      });
+
+      it('見積依頼が論理削除されていれば、nullを返す', async () => {
+        vi.mocked(mockPrisma.receivedQuotation.findUnique).mockResolvedValue(
+          row({ deletedAt: new Date('2026-11-30T00:00:00Z') }) as never
+        );
+
+        expect(await service.findById('rq-001')).toBeNull();
+        // 親の論理削除を読むために、見積依頼の削除日時を同じ読み出しで取る
+        expect(mockPrisma.receivedQuotation.findUnique).toHaveBeenCalledWith(
+          expect.objectContaining({
+            include: expect.objectContaining({
+              estimateRequest: { select: { deletedAt: true } },
+            }),
+          })
+        );
+      });
+
+      it('見積依頼が論理削除されていなければ返し、応答に見積依頼の中身を含めない', async () => {
+        vi.mocked(mockPrisma.receivedQuotation.findUnique).mockResolvedValue(
+          row({ deletedAt: null }) as never
+        );
+
+        const result = await service.findById('rq-001');
+
+        expect(result?.id).toBe('rq-001');
+        expect(result).not.toHaveProperty('estimateRequest');
+      });
+
+      it('見積依頼の無い受領見積書は返す', async () => {
+        vi.mocked(mockPrisma.receivedQuotation.findUnique).mockResolvedValue(row(null) as never);
+
+        const result = await service.findById('rq-001');
+
+        expect(result?.id).toBe('rq-001');
+        expect(result?.estimateRequestId).toBeNull();
+      });
+    });
+
     it('論理削除された受領見積書の場合、nullを返す', async () => {
       // Arrange
       const mockQuotation = {
@@ -6569,6 +6624,20 @@ describe('ReceivedQuotationService', () => {
         );
       });
 
+      it('ストレージへの送信が書き込みの後に失敗したら、送り先の格納先を取り除いて元の誤りを返す（14.8 の残り）', async () => {
+        setupTx();
+        const uploadError = new Error('書き込みの後の送信の失敗');
+        vi.mocked(mockStorageProvider.upload).mockRejectedValueOnce(uploadError);
+
+        const error = await createWithFile().catch((e: unknown) => e);
+
+        expect(error).toBe(uploadError);
+        expect(uploadedPaths()).toHaveLength(1);
+        const uploaded = uploadedPaths()[0]!;
+        expect(uploaded).toContain('rq-new');
+        expect(deletedPaths()).toEqual([uploaded]);
+      });
+
       it('確定したら、送ったファイルを取り除かない', async () => {
         setupTx();
 
@@ -6619,6 +6688,20 @@ describe('ReceivedQuotationService', () => {
         expect(uploadedPaths()).toHaveLength(1);
         expect(deletedPaths()).toEqual(uploadedPaths());
         expect(deletedPaths()).not.toContain(OLD_PATH);
+      });
+
+      it('ストレージへの送信が書き込みの後に失敗したら、送り先の格納先だけを取り除いて差し替え前のファイルを残し、元の誤りを返す（14.8 の残り）', async () => {
+        setupTx();
+        const uploadError = new Error('書き込みの後の送信の失敗');
+        vi.mocked(mockStorageProvider.upload).mockRejectedValueOnce(uploadError);
+
+        const error = await replaceWith().catch((e: unknown) => e);
+
+        expect(error).toBe(uploadError);
+        expect(uploadedPaths()).toHaveLength(1);
+        const uploaded = uploadedPaths()[0]!;
+        expect(uploaded).not.toBe(OLD_PATH);
+        expect(deletedPaths()).toEqual([uploaded]);
       });
 
       it('楽観的排他の競合で拒んだら、ファイルを送らず、何も取り除かない', async () => {

@@ -555,6 +555,69 @@ describe('見積依頼・受領見積書・ステータスの API の閲覧範�
       expect(JSON.stringify(withoutInstance(outOfScope.body))).not.toContain(deletedId);
       await prisma.estimateRequest.delete({ where: { id: deletedId } });
     });
+
+    /**
+     * 論理削除された見積依頼の配下の受領見積書の詳細は、論理削除された受領見積書と同じ 404 を返す（14.9）。
+     * 案件の受領見積書の一覧に出ないこととそろえる。見積依頼の削除の前は 200 で返ることも確かめる
+     *
+     * @requirement estimate-request/REQ-14.9
+     */
+    it('論理削除された見積依頼の配下の受領見積書の詳細は、論理削除された受領見積書と同じ 404 を返す', async () => {
+      const parentId = await createEstimateRequest(
+        target.projectId,
+        target.itemizedStatementId,
+        `${MARK}-deleted-parent`
+      );
+      const child = await prisma.receivedQuotation.create({
+        data: {
+          estimateRequestId: parentId,
+          projectId: target.projectId,
+          vendorName: `${MARK}-deleted-parent-vendor`,
+          name: `${MARK}-deleted-parent-quotation`,
+          submittedAt: new Date('2026-12-01'),
+        },
+        select: { id: true },
+      });
+
+      const before = await request(app)
+        .get(`/api/quotations/${child.id}`)
+        .set(...auth(sales))
+        .expect(200);
+      expect(before.body.id).toBe(child.id);
+
+      await prisma.estimateRequest.update({
+        where: { id: parentId },
+        data: { deletedAt: new Date() },
+      });
+
+      const underDeleted = await request(app)
+        .get(`/api/quotations/${child.id}`)
+        .set(...auth(sales))
+        .expect(404);
+      // 比べる基: 同じ案件の論理削除された受領見積書（範囲内の不在の応答）
+      const deletedSibling = await prisma.receivedQuotation.create({
+        data: {
+          estimateRequestId: target.estimateRequestId,
+          projectId: target.projectId,
+          vendorName: `${MARK}-deleted-sibling-vendor`,
+          name: `${MARK}-deleted-sibling-quotation`,
+          submittedAt: new Date('2026-12-01'),
+          deletedAt: new Date(),
+        },
+        select: { id: true },
+      });
+      const deletedItself = await request(app)
+        .get(`/api/quotations/${deletedSibling.id}`)
+        .set(...auth(sales))
+        .expect(404);
+      expect(underDeleted.body.code).toBe('RECEIVED_QUOTATION_NOT_FOUND');
+      expect(withoutInstance(underDeleted.body)).toEqual({
+        ...withoutInstance(deletedItself.body),
+        detail: `受領見積書が見つかりません: ${child.id}`,
+        quotationId: child.id,
+      });
+      expect(underDeleted.body).not.toHaveProperty('lineItems');
+    });
   });
 
   describe('他の見積依頼での選択状態（42.6）', () => {
