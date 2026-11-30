@@ -508,11 +508,17 @@ export class ReceivedQuotationService {
    * `currentFilePath`（差し替え前の格納先）と同じ格納先になるときは、一意の区画を挟んだ別の格納先へ送る。
    * 同じキーへ上書きすると、確定の前に差し替え前のファイルを失い、確定の後の旧ファイルの取り除きが
    * 新しいファイルを消してしまうためである（2026-11-21 の不具合の是正）
+   *
+   * 送り先の格納先は、送信の前に `uploaded` へ控える。ストレージが書き込みの後に失敗を返すと（ローカルの
+   * ストレージの付帯の書き込みの失敗や、R2 の応答の喪失など）、送信の戻り値を待ってから控える形では格納先が
+   * 分からず、確定しなかったときに取り除けないためである（Requirement 14.8 の残りの是正）。書き込みの前に
+   * 失敗したときの取り除きは、在らない格納先の取り除きで害は無い
    */
   private async uploadFile(
     owner: { estimateRequestId: string | null; projectId: string },
     quotationId: string,
     file: FileInfo,
+    uploaded: { filePath: string | null },
     currentFilePath: string | null = null
   ): Promise<string> {
     const defaultPath = this.generateFilePath(owner, quotationId, file.originalName);
@@ -520,6 +526,7 @@ export class ReceivedQuotationService {
       defaultPath === currentFilePath
         ? this.generateFilePath(owner, quotationId, file.originalName, randomUUID())
         : defaultPath;
+    uploaded.filePath = filePath;
     await this.storageProvider.upload(filePath, file.buffer, {
       contentType: file.mimeType,
     });
@@ -999,8 +1006,7 @@ export class ReceivedQuotationService {
         let filePath: string | null = null;
         let updatedAt = quotation.updatedAt;
         if (input.file) {
-          filePath = await this.uploadFile(owner, quotation.id, input.file);
-          uploaded.filePath = filePath;
+          filePath = await this.uploadFile(owner, quotation.id, input.file, uploaded);
 
           const withFilePath = await tx.receivedQuotation.update({
             where: { id: quotation.id },
@@ -1071,26 +1077,30 @@ export class ReceivedQuotationService {
   /**
    * 受領見積書詳細を取得する（明細行データ・合計金額を含む）
    *
-   * Requirements: 11.11, 11.13
+   * Requirements: 11.11, 11.13, 14.9
    * Task 21.1: 受領見積書取得時に明細行データと合計金額算出を含めて返却
    *
    * @param id - 受領見積書ID
    * @returns 受領見積書詳細情報（存在しない場合はnull）
    */
   async findById(id: string): Promise<ReceivedQuotationInfo | null> {
-    const quotation = await this.prisma.receivedQuotation.findUnique({
+    const found = await this.prisma.receivedQuotation.findUnique({
       where: { id },
       include: {
         lineItems: {
           orderBy: { sortOrder: 'asc' },
         },
         readingConfirmedBy: READING_CONFIRMED_BY_SELECT,
+        estimateRequest: { select: { deletedAt: true } },
       },
     });
 
-    if (!quotation || quotation.deletedAt !== null) {
+    // 論理削除された見積依頼の配下は、存在しない受領見積書と同じく扱う（Requirement 14.9。一覧と二重登録の
+    // 判定の条件とそろえる）。見積依頼の無い受領見積書は見積依頼を持たないので返す
+    if (!found || found.deletedAt !== null || (found.estimateRequest?.deletedAt ?? null) !== null) {
       return null;
     }
+    const { estimateRequest: _estimateRequest, ...quotation } = found;
 
     const lineItemInfos = (quotation.lineItems || []).map((li) => this.toLineItemInfo(li));
 
@@ -1353,8 +1363,7 @@ export class ReceivedQuotationService {
           updateData.fileSha256 = null;
         } else if (input.file) {
           // 新しいファイルのアップロード（格納先は文脈で決まる。D3）
-          newFilePath = await this.uploadFile(owner, id, input.file, oldFilePath);
-          uploaded.filePath = newFilePath;
+          newFilePath = await this.uploadFile(owner, id, input.file, uploaded, oldFilePath);
           updateData.filePath = newFilePath;
           updateData.fileName = input.file.originalName;
           updateData.fileMimeType = input.file.mimeType;
