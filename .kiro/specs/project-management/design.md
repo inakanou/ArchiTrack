@@ -745,6 +745,8 @@ private buildOrderBy(sort: SortInput): Prisma.ProjectOrderByWithRelationInput {
 }
 ```
 
+**同点の決め方（2026-11-28 の利用者の判断、claude-connector タスク 4.1）**: 実装では上の並びを主の並び（`buildPrimaryOrderBy`）とし、`buildOrderBy` はその後に必ず `{ id: 'asc' }` を足した配列を返す。主の並びの値が同じプロジェクトの順は ID の昇順で一意に決まり、画面の一覧とコネクタの一覧のページ送りで、同じ並びの中の順が要求ごとに変わらない。
+
 ---
 
 ### 差分6: フィールドラベル変更「取引先」→「顧客名」（2025-12-15 gap analysis結果）

@@ -119,12 +119,13 @@ export function AuditLogs() {
       }
 
       // この要求はサーバーで出力の記録を書いてから返すので、送り直すと記録が重なる。自動再試行はしない
-      const data = await apiClient.get<string>(`/api/v1/audit-logs/export?${params.toString()}`, {
+      const data = await apiClient.get<unknown>(`/api/v1/audit-logs/export?${params.toString()}`, {
         disableRetry: true,
       });
 
-      // JSONダウンロード
-      const blob = new Blob([data], { type: 'application/json' });
+      // JSONダウンロード（要件22.10）。API クライアントは応答の JSON を読み込んだ値を返すので、
+      // JSON の文字に戻してからファイルにする（そのまま Blob に渡すと配列の各要素が [object Object] になる）
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

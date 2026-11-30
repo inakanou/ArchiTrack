@@ -449,6 +449,52 @@ describe('AuditLogs Component', () => {
       vi.mocked(document.createElement).mockRestore();
     });
 
+    it('ダウンロードするファイルは応答の監査ログを JSON の文字にしたものになる（要件22.10）', async () => {
+      const user = userEvent.setup();
+      const { apiClient } = await import('../../api/client');
+      // API クライアントは応答の JSON を読み込んだ値（配列）を返す
+      vi.mocked(apiClient.get).mockResolvedValue(mockLogs);
+
+      const createdBlobs: Blob[] = [];
+      globalThis.URL.createObjectURL = vi.fn((blob: Blob) => {
+        createdBlobs.push(blob);
+        return 'blob:http://localhost/test';
+      }) as unknown as typeof URL.createObjectURL;
+      globalThis.URL.revokeObjectURL = vi.fn();
+
+      const mockAnchor = {
+        href: '',
+        download: '',
+        click: vi.fn(),
+        style: {},
+      } as unknown as HTMLAnchorElement;
+      vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+        if (tagName === 'a') {
+          return mockAnchor;
+        }
+        return _originalCreateElement(tagName);
+      });
+
+      render(<AuditLogs />);
+      await waitFor(() => {
+        expect(screen.getAllByText('admin@example.com').length).toBeGreaterThan(0);
+      });
+
+      await user.click(screen.getByLabelText('JSONエクスポート'));
+      await waitFor(() => {
+        expect(screen.getByText('エクスポートが完了しました')).toBeInTheDocument();
+      });
+
+      expect(createdBlobs).toHaveLength(1);
+      const blob = createdBlobs[0]!;
+      expect(blob.type).toBe('application/json');
+      const text = await blob.text();
+      expect(text).not.toContain('[object Object]');
+      expect(JSON.parse(text)).toEqual(mockLogs);
+
+      vi.mocked(document.createElement).mockRestore();
+    });
+
     it('JSONエクスポート失敗時にエラーメッセージを表示する', async () => {
       const user = userEvent.setup();
       const { apiClient } = await import('../../api/client');
