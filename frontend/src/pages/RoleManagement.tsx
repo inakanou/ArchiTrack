@@ -1,27 +1,16 @@
 import { ReactElement } from 'react';
+import { Navigate } from 'react-router-dom';
 
 /**
- * ロール管理コンポーネント
+ * ロール管理の旧 URL（/admin/roles）
  *
- * システムのロールを管理するページ。
- *
- * ## 機能
- * - ロール一覧の表示
- * - ロールの作成、編集、削除
- * - ロールへの権限割り当て
+ * ロールの一覧・作成・編集・削除は、ユーザー管理画面のロールタブで行う。
+ * 旧 URL を開いたとき（ブックマークなど）は、そのタブへ移す。
  *
  * ## 要件
  * - REQ-17: 動的ロール管理
- * - REQ-28.38: ロール管理リンククリック → ロール管理画面遷移
+ * - REQ-28.38: ロール管理リンククリック → ユーザー管理画面のロールタブへ遷移
  */
 export function RoleManagement(): ReactElement {
-  return (
-    <div data-testid="role-management" className="space-y-6">
-      <h1 className="text-2xl font-bold text-gray-900">ロール管理</h1>
-      <p className="text-gray-600">システムのロールを管理します。</p>
-      <div className="bg-white shadow rounded-lg p-6">
-        <p className="text-gray-500">ロール管理機能は今後実装予定です。</p>
-      </div>
-    </div>
-  );
+  return <Navigate to="/admin/users?tab=roles" replace />;
 }

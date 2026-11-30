@@ -249,10 +249,10 @@ test.describe('画面遷移とナビゲーション', () => {
   });
 
   /**
-   * 要件28.38: ロール管理リンククリック → ロール管理画面遷移
+   * 要件28.38: ロール管理リンククリック → ユーザー管理画面のロールタブへ遷移
    * @requirement user-authentication/REQ-28.38
    * WHEN ロール管理リンクがクリックされる
-   * THEN ロール管理画面へリダイレクトする
+   * THEN ユーザー管理画面のロールタブへ遷移する
    */
   test('管理メニューからロール管理画面に遷移できる', async ({ page }) => {
     await loginAsUser(page, 'ADMIN_USER');
@@ -265,15 +265,19 @@ test.describe('画面遷移とナビゲーション', () => {
     // ロール管理をクリック
     await page.getByRole('menuitem', { name: /ロール管理/i }).click();
 
-    // ロール管理画面にリダイレクト
-    await expect(page).toHaveURL(/\/admin\/roles/);
+    // ユーザー管理画面のロールタブへ遷移
+    await expect(page).toHaveURL(/\/admin\/users\?tab=roles$/);
+    await expect(page.getByRole('tab', { name: 'ロールタブ' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
   });
 
   /**
-   * 要件28.39: 権限管理リンククリック → 権限管理画面遷移
+   * 要件28.39: 権限管理リンククリック → ユーザー管理画面の権限タブへ遷移
    * @requirement user-authentication/REQ-28.39
    * WHEN 権限管理リンクがクリックされる
-   * THEN 権限管理画面へリダイレクトする
+   * THEN ユーザー管理画面の権限タブへ遷移する
    */
   test('管理メニューから権限管理画面に遷移できる', async ({ page }) => {
     await loginAsUser(page, 'ADMIN_USER');
@@ -286,8 +290,12 @@ test.describe('画面遷移とナビゲーション', () => {
     // 権限管理をクリック
     await page.getByRole('menuitem', { name: /権限管理/i }).click();
 
-    // 権限管理画面にリダイレクト
-    await expect(page).toHaveURL(/\/admin\/permissions/);
+    // ユーザー管理画面の権限タブへ遷移
+    await expect(page).toHaveURL(/\/admin\/users\?tab=permissions$/);
+    await expect(page.getByRole('tab', { name: '権限タブ' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
   });
 
   /**

@@ -1,48 +1,32 @@
 /**
- * @fileoverview 権限管理ページのテスト
+ * @fileoverview 権限管理の旧 URL のテスト
  *
  * Requirements:
  * - REQ-18: 権限管理
- * - REQ-28.39: 権限管理リンククリック → 権限管理画面遷移
+ * - REQ-28.39: 権限管理リンククリック → ユーザー管理画面の権限タブへ遷移
  */
 
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, it, expect } from 'vitest';
 import { PermissionManagement } from '../../pages/PermissionManagement';
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;
+}
+
 describe('PermissionManagement', () => {
-  describe('表示', () => {
-    it('権限管理ページが表示されること', () => {
-      render(<PermissionManagement />);
+  it('/admin/permissions を開くとユーザー管理画面の権限タブへ移ること', () => {
+    render(
+      <MemoryRouter initialEntries={['/admin/permissions']}>
+        <Routes>
+          <Route path="/admin/permissions" element={<PermissionManagement />} />
+          <Route path="/admin/users" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>
+    );
 
-      expect(screen.getByTestId('permission-management')).toBeInTheDocument();
-    });
-
-    it('ページタイトルが表示されること', () => {
-      render(<PermissionManagement />);
-
-      expect(screen.getByRole('heading', { name: '権限管理' })).toBeInTheDocument();
-    });
-
-    it('説明文が表示されること', () => {
-      render(<PermissionManagement />);
-
-      expect(screen.getByText('システムの権限を管理します。')).toBeInTheDocument();
-    });
-
-    it('プレースホルダーメッセージが表示されること', () => {
-      render(<PermissionManagement />);
-
-      expect(screen.getByText('権限管理機能は今後実装予定です。')).toBeInTheDocument();
-    });
-  });
-
-  describe('アクセシビリティ', () => {
-    it('見出しレベルが適切であること', () => {
-      render(<PermissionManagement />);
-
-      const heading = screen.getByRole('heading', { level: 1 });
-      expect(heading).toHaveTextContent('権限管理');
-    });
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin/users?tab=permissions');
   });
 });

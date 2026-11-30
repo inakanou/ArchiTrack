@@ -3914,13 +3914,15 @@ const router = createBrowserRouter([
         path: 'admin/invitations',
         element: <ProtectedRoute requiredPermission="user:invite"><InvitationManagementPage /></ProtectedRoute>,
       },
+      // ロール・権限の管理はユーザー管理画面のロールタブ・権限タブで行う（要件28.38・28.39、2026-11-30 の是正）。
+      // 旧 URL はブックマークなどのため残し、該当のタブへ移す
       {
         path: 'admin/roles',
-        element: <ProtectedRoute requiredPermission="role:read"><RoleManagementPage /></ProtectedRoute>,
+        element: <Navigate to="/admin/users?tab=roles" replace />,
       },
       {
         path: 'admin/permissions',
-        element: <ProtectedRoute requiredPermission="permission:read"><PermissionManagementPage /></ProtectedRoute>,
+        element: <Navigate to="/admin/users?tab=permissions" replace />,
       },
       {
         path: 'admin/audit-logs',
@@ -3954,8 +3956,8 @@ graph TB
     subgraph "管理者専用ルート"
         UserMgmt[ユーザー管理<br/>/admin/users]
         InvitationMgmt[招待管理<br/>/admin/invitations]
-        RoleMgmt[ロール管理<br/>/admin/roles]
-        PermMgmt[権限管理<br/>/admin/permissions]
+        RoleMgmt[ユーザー管理のロールタブ<br/>/admin/users?tab=roles]
+        PermMgmt[ユーザー管理の権限タブ<br/>/admin/users?tab=permissions]
         AuditLog[監査ログ<br/>/admin/audit-logs]
     end
 
@@ -4038,12 +4040,12 @@ export function AppHeader({ user, permissions }: AppHeaderProps): ReactElement {
                 </DropdownMenuItem>
               )}
               {permissions.includes('role:read') && (
-                <DropdownMenuItem onClick={() => navigate('/admin/roles')}>
+                <DropdownMenuItem onClick={() => navigate('/admin/users?tab=roles')}>
                   ロール管理
                 </DropdownMenuItem>
               )}
               {permissions.includes('permission:read') && (
-                <DropdownMenuItem onClick={() => navigate('/admin/permissions')}>
+                <DropdownMenuItem onClick={() => navigate('/admin/users?tab=permissions')}>
                   権限管理
                 </DropdownMenuItem>
               )}

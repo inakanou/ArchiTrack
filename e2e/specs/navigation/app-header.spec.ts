@@ -673,9 +673,9 @@ test.describe('AppHeader ナビゲーション', () => {
   });
 
   /**
-   * @requirement user-authentication/REQ-28.38: ロール管理リンククリックでロール管理画面へ遷移する
+   * @requirement user-authentication/REQ-28.38: ロール管理リンククリックでユーザー管理画面のロールタブへ遷移する
    *
-   * 判定根拠: admin-menu-roles を実際にクリックし、遷移後URLが /admin/roles であることを主張している。
+   * 判定根拠: admin-menu-roles を実際にクリックし、遷移後URLが /admin/users?tab=roles であることを主張している。
    */
   test('管理メニューからロール管理画面に遷移できる', async ({ page }) => {
     await loginAsAdmin(page);
@@ -686,14 +686,14 @@ test.describe('AppHeader ナビゲーション', () => {
     await page.getByRole('button', { name: '管理メニュー' }).click();
     await page.getByTestId('admin-menu-roles').click();
 
-    // ロール管理画面に遷移することを確認
-    await expect(page).toHaveURL(/\/admin\/roles/);
+    // ユーザー管理画面のロールタブに遷移することを確認
+    await expect(page).toHaveURL(/\/admin\/users\?tab=roles$/);
   });
 
   /**
-   * @requirement user-authentication/REQ-28.39: 権限管理リンククリックで権限管理画面へ遷移する
+   * @requirement user-authentication/REQ-28.39: 権限管理リンククリックでユーザー管理画面の権限タブへ遷移する
    *
-   * 判定根拠: admin-menu-permissions を実際にクリックし、遷移後URLが /admin/permissions であることを主張している。
+   * 判定根拠: admin-menu-permissions を実際にクリックし、遷移後URLが /admin/users?tab=permissions であることを主張している。
    */
   test('管理メニューから権限管理画面に遷移できる', async ({ page }) => {
     await loginAsAdmin(page);
@@ -704,8 +704,8 @@ test.describe('AppHeader ナビゲーション', () => {
     await page.getByRole('button', { name: '管理メニュー' }).click();
     await page.getByTestId('admin-menu-permissions').click();
 
-    // 権限管理画面に遷移することを確認
-    await expect(page).toHaveURL(/\/admin\/permissions/);
+    // ユーザー管理画面の権限タブに遷移することを確認
+    await expect(page).toHaveURL(/\/admin\/users\?tab=permissions$/);
   });
 
   /**

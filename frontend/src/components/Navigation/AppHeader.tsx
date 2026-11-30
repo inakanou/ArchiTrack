@@ -466,13 +466,13 @@ export function AppHeader(): ReactElement {
     },
     {
       label: 'ロール管理',
-      onClick: () => navigate('/admin/roles'),
+      onClick: () => navigate('/admin/users?tab=roles'),
       testId: 'admin-menu-roles',
       icon: <Icons.Role />,
     },
     {
       label: '権限管理',
-      onClick: () => navigate('/admin/permissions'),
+      onClick: () => navigate('/admin/users?tab=permissions'),
       testId: 'admin-menu-permissions',
       icon: <Icons.Permission />,
     },
