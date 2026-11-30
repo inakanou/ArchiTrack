@@ -13,6 +13,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { UserManagement } from '../../pages/UserManagement';
 import { ApiError, apiClient } from '../../api/client';
 
@@ -77,7 +78,11 @@ function mockLists() {
 
 async function openRolesTab() {
   const user = userEvent.setup();
-  render(<UserManagement />);
+  render(
+    <MemoryRouter initialEntries={['/admin/users']}>
+      <UserManagement />
+    </MemoryRouter>
+  );
   await user.click(screen.getByLabelText('ロールタブ'));
   await screen.findByLabelText('managerを編集');
   return user;
