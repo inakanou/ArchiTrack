@@ -139,7 +139,7 @@
     "prettier": "^3.10.1",
     "prisma": "^7.8.0",
     "railway": "3.17.0",
-    "tsx": "^4.23.11",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.60.1"
   },
