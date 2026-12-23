@@ -2,9 +2,16 @@
   "$schema": "./schemas/security-audit-allowlist.schema.json",
   "description": "既知の脆弱性で修正版が未提供、または開発ツールのため本番に影響しないもの",
   "version": "1.0.0",
-  "lastUpdated": "2026-11-07",
+  "lastUpdated": "2026-12-23",
   "allowlist": {
-    "backend": [],
+    "backend": [
+      {
+        "package": "cron-parser",
+        "advisory": "GHSA-r9w7-75q6-r884",
+        "reason": "cron の式はコード内の定数だけで外部から指定できないため影響しない。bull 4 系が cron-parser 4 系を指定していて、直った 5.11.0 へは破壊的変更になる",
+        "expires": "2027-03-23"
+      }
+    ],
     "frontend": [],
     "root": []
   },
