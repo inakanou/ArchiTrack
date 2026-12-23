@@ -238,11 +238,12 @@ describe('ConstructionPhotoDetailPage', () => {
     vi.spyOn(apiClient, 'post').mockResolvedValue({ recordId: 'record-1' });
     // jsdom は URL.createObjectURL/revokeObjectURL 未実装のため、ダウンロード起動の
     // 呼び出し検証のためにスタブする（R15.1）。
-    vi.stubGlobal('URL', {
-      ...URL,
-      createObjectURL: vi.fn(() => 'blob:mock-url'),
-      revokeObjectURL: vi.fn(),
-    });
+    // react-router は画面遷移で new URL() を呼ぶので、コンストラクタを残したまま差し替える。
+    class StubbedURL extends URL {
+      static override createObjectURL = vi.fn(() => 'blob:mock-url');
+      static override revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal('URL', StubbedURL);
   });
 
   afterEach(() => {

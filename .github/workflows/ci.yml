@@ -1046,7 +1046,7 @@ jobs:
         run: npx -y npm@11.6.2 --prefix frontend ci --ignore-scripts
       - name: Run security audit
         # Uses unified security audit script with allowlist support
-        # - Production deps with high+ severity: block (unless in allowlist)
+        # - Production deps with moderate+ severity: block (unless in allowlist)
         # - Dev deps with high+ severity: warn only
         # - Allowlist: .security-audit-allowlist.json
         run: node scripts/security-audit.mjs --verbose
