@@ -2625,9 +2625,9 @@ describe('ReceivedQuotationForm', () => {
 
       // focus 発火 → outline / outlineOffset / boxShadow が適用される
       fireEvent.focus(header);
-      expect(header.style.outline).toBe('2px solid #2563eb');
+      expect(header.style.outline).toBe('2px solid rgb(37, 99, 235)');
       expect(header.style.outlineOffset).toBe('2px');
-      expect(header.style.boxShadow).toBe('0 0 0 4px rgba(37, 99, 235, 0.2)');
+      expect(header.style.boxShadow).toBe('rgba(37, 99, 235, 0.2) 0px 0px 0px 4px');
 
       // blur 発火 → focus スタイルが解除される
       fireEvent.blur(header);

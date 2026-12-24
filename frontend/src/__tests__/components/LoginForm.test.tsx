@@ -253,14 +253,14 @@ describe('LoginForm', () => {
 
       // 自動フォーカスでメールアドレスにアウトラインが出る
       await waitFor(() => expect(emailInput).toHaveFocus());
-      expect(emailInput.style.outline).toBe('2px solid #2563eb');
-      expect(passwordInput.style.outline).toBe('none');
+      expect(emailInput.style.outline).toBe('2px solid rgb(37, 99, 235)');
+      expect(passwordInput.style.outlineStyle).toBe('none');
 
       // Tab でパスワードへ移すと、アウトラインもパスワードへ移る
       await user.tab();
       expect(passwordInput).toHaveFocus();
-      expect(passwordInput.style.outline).toBe('2px solid #2563eb');
-      expect(emailInput.style.outline).toBe('none');
+      expect(passwordInput.style.outline).toBe('2px solid rgb(37, 99, 235)');
+      expect(emailInput.style.outlineStyle).toBe('none');
     });
   });
 });

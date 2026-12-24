@@ -293,6 +293,10 @@ describe('AnnotationRendererService - Group Arrow / paintFirst Text 統合検証
       onerror: null,
     };
 
+    // jsdom 31 の new Image() は document.createElement を通らないので、下の差し替えに通す
+    vi.stubGlobal('Image', function () {
+      return document.createElement('img');
+    });
     vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
       if (tagName === 'canvas') {
         return {
@@ -321,6 +325,7 @@ describe('AnnotationRendererService - Group Arrow / paintFirst Text 統合検証
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   // --------------------------------------------------------------------------
