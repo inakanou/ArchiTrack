@@ -268,6 +268,10 @@ describe('書き出し経路の表示倍率の適用先（Task 115.110 / Req 32.
       onerror: null,
     };
 
+    // jsdom 31 の new Image() は document.createElement を通らないので、下の差し替えに通す
+    vi.stubGlobal('Image', function () {
+      return document.createElement('img');
+    });
     vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
       if (tagName === 'canvas') {
         return {
@@ -290,6 +294,7 @@ describe('書き出し経路の表示倍率の適用先（Task 115.110 / Req 32.
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   /**

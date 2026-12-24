@@ -300,7 +300,7 @@ describe('数量グループのカードと数量項目の行の部品が共通�
       {
         name: '名称',
         outlineSuppressed: false,
-        boxShadow: '0 0 0 3px rgba(220, 38, 38, 0.1)',
+        boxShadow: 'rgba(220, 38, 38, 0.1) 0px 0px 0px 3px',
         outlineOffset: INSET_OUTLINE_OFFSET,
       },
       ...expectedControls(['幅（W）'], INSET_OUTLINE_OFFSET),

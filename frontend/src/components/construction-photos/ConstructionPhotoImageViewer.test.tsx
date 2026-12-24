@@ -210,7 +210,7 @@ describe('ConstructionPhotoImageViewer', () => {
 
     const img = screen.getByRole('img');
     expect(screen.getByTestId('zoom-badge')).toHaveTextContent('100%');
-    expect(img.style.transform).toContain('translate(0px, 0px)');
+    expect(img.style.transform).toContain('translate(0px)');
   });
 
   it('左マウスボタン以外のmousedownはパンを開始しない (R14.4)', () => {

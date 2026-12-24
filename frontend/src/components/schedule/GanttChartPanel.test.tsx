@@ -149,17 +149,32 @@ function layerColorAt(image: string, x: number): string | null {
   if (solid) return solid[1] === solid[2] ? (solid[1] ?? null) : null;
   const repeating = /^repeating-linear-gradient\(to right, (.*)\)$/.exec(image);
   if (!repeating?.[1]) throw new Error(`想定外の背景の層: ${image}`);
-  const stops = splitTopLevel(repeating[1]).map((stop) => {
-    const m = /^(.*) (-?[\d.]+)px (-?[\d.]+)px$/.exec(stop);
-    if (!m?.[1] || m[2] === undefined || m[3] === undefined) {
+  // 区間は「色 始点 終点」と「色 始点, 色 終点」のどちらの書き方でも返る（jsdom 31 は後者）
+  const points = splitTopLevel(repeating[1]).flatMap((stop) => {
+    const m = /^(.*?)((?: -?[\d.]+px){1,2})$/.exec(stop);
+    if (!m?.[1] || !m[2]) {
       throw new Error(`想定外の色の区間: ${stop}`);
     }
-    return { color: m[1], from: Number(m[2]), to: Number(m[3]) };
+    const color = m[1];
+    return m[2]
+      .trim()
+      .split(' ')
+      .map((position) => ({ color, at: parseFloat(position) }));
   });
+  const stops: { color: string; from: number; to: number }[] = [];
+  for (let i = 0; i < points.length; i += 2) {
+    const start = points[i];
+    const end = points[i + 1];
+    if (!start || !end || start.color !== end.color) {
+      throw new Error(`想定外の色の区間: ${repeating[1]}`);
+    }
+    stops.push({ color: start.color, from: start.at, to: end.at });
+  }
   const period = stops[stops.length - 1]?.to ?? 0;
   const local = ((x % period) + period) % period;
   const hit = stops.find((stop) => stop.from <= local && local < stop.to);
-  return hit && hit.color !== 'transparent' ? hit.color : null;
+  const isTransparent = hit?.color === 'transparent' || hit?.color === 'rgba(0, 0, 0, 0)';
+  return hit && !isTransparent ? hit.color : null;
 }
 
 /**

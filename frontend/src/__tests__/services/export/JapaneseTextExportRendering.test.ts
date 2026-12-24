@@ -239,6 +239,10 @@ describe('Task 29.4: 日本語テキスト注釈の正確なレンダリング�
     };
 
     // document.createElementをモック
+    // jsdom 31 の new Image() は document.createElement を通らないので、下の差し替えに通す
+    vi.stubGlobal('Image', function () {
+      return document.createElement('img');
+    });
     vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
       if (tagName === 'canvas') {
         return {
@@ -279,6 +283,7 @@ describe('Task 29.4: 日本語テキスト注釈の正確なレンダリング�
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   describe('Requirements 12.5: 個別画像エクスポート時の日本語テキストレンダリング', () => {

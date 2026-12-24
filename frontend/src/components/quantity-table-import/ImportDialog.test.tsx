@@ -70,6 +70,12 @@ vi.mock('./field-mapping', () => ({
 
 import { useImportDataExtractor } from './useImportDataExtractor';
 
+// jsdom 31 の File は vitest の createObjectURL が読めない（vitest が jsdom 31 に未対応）ので差し替える
+beforeEach(() => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-url');
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+});
+
 const mockGroups: QuantityGroupDetail[] = [
   {
     id: 'group-1',
