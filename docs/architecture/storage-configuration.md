@@ -60,7 +60,7 @@ ArchiTrackは、ストレージ抽象化レイヤーを採用しており、環�
 | `R2_ACCESS_KEY_ID` | アクセスキーID | **必須**（r2の場合） | `<your-access-key>` |
 | `R2_SECRET_ACCESS_KEY` | シークレットアクセスキー | **必須**（r2の場合） | `<your-secret-key>` |
 | `R2_BUCKET_NAME` | バケット名 | **必須**（r2の場合） | `architrack-images` |
-| `R2_PUBLIC_URL` | パブリックアクセスURL | 任意 | `https://images.your-domain.com` |
+| `R2_PUBLIC_URL` | パブリックアクセスURL（本番の実行環境では設定不可。設定すると起動を止める） | 任意 | `https://images.your-domain.com` |
 
 ---
 
@@ -171,7 +171,7 @@ R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
 R2_ACCESS_KEY_ID=<your-access-key-id>
 R2_SECRET_ACCESS_KEY=<your-secret-access-key>
 R2_BUCKET_NAME=architrack-images
-R2_PUBLIC_URL=https://images.your-domain.com  # オプション
+# R2_PUBLIC_URL は本番の実行環境では設定しない（設定すると backend が起動を止める）
 ```
 
 #### Cloudflare R2 セットアップ手順
@@ -192,7 +192,7 @@ R2_PUBLIC_URL=https://images.your-domain.com  # オプション
    - `R2_SECRET_ACCESS_KEY`: 生成されたSecret Access Key
    - `R2_BUCKET_NAME`: `architrack-images`
 
-4. **（オプション）パブリックアクセスを設定**
+4. **（開発・試験だけ、任意）パブリックアクセスを設定**。本番の実行環境（staging を含む）では行わない（`R2_PUBLIC_URL` を設定すると backend が起動を止める）
    - R2 > bucket > Settings > Public access
    - Custom domain または R2.dev subdomain を設定
    - `R2_PUBLIC_URL` に設定

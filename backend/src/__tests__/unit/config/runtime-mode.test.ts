@@ -184,6 +184,37 @@ describe('RuntimeMode', () => {
       expect(() => createRuntimeMode(env).assertProductionPrerequisites()).toThrow(/REDIS_URL/);
     });
 
+    /**
+     * @requirement user-authentication/REQ-42.11: 本番で R2 の公開 URL が設定されていると起動を止める（判定）
+     */
+    it('本番で R2_PUBLIC_URL が設定されているとき例外を投げ、変数名を示して値を含めない', () => {
+      const env = { ...productionEnv(), R2_PUBLIC_URL: 'https://pub-example.r2.dev' };
+      let message = '';
+      try {
+        createRuntimeMode(env).assertProductionPrerequisites();
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toMatch(/R2_PUBLIC_URL \(must not be set\)/);
+      expect(message).not.toContain('pub-example');
+    });
+
+    /**
+     * @requirement user-authentication/REQ-42.11: 空の指定は公開 URL の設定に数えない
+     */
+    it.each([[''], ['   ']])('本番で R2_PUBLIC_URL が空（"%s"）のときは例外を投げない', (value) => {
+      const env = { ...productionEnv(), R2_PUBLIC_URL: value };
+      expect(() => createRuntimeMode(env).assertProductionPrerequisites()).not.toThrow();
+    });
+
+    it.each([['development'], ['test']] as const)(
+      'NODE_ENV=%s では R2_PUBLIC_URL が設定されていても例外を投げない',
+      (value) => {
+        const env = { NODE_ENV: value, R2_PUBLIC_URL: 'https://pub-example.r2.dev' };
+        expect(() => createRuntimeMode(env).assertProductionPrerequisites()).not.toThrow();
+      }
+    );
+
     it('欠けた変数を全て列挙し、鍵の値を含めない', () => {
       const leakedKey = 'a'.repeat(63);
       let message = '';
