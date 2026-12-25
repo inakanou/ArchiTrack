@@ -1,5 +1,5 @@
 /**
- * 記録・エラー監視へ渡す URL のクエリと文の伏せ字（要件37.3、42.3、42.4、48.8）
+ * 記録・エラー監視へ渡す URL のクエリと文の伏せ字（要件37.3、42.3、42.4、48.8、52）
  *
  * アクセスログ（HttpLogger）とエラー監視（SentryScrubber）が同じ規則で伏せるため、ここに置く。
  */
@@ -79,7 +79,7 @@ function valueCarriesSecret(rawValue: string): boolean {
 export function redactUrlQuery(url: string | undefined): string | undefined {
   if (typeof url !== 'string') return url;
   const queryStart = url.indexOf('?');
-  if (queryStart === -1) return url;
+  if (queryStart === -1) return redactUploadPath(url);
   const hashStart = url.indexOf('#', queryStart);
   const queryEnd = hashStart === -1 ? url.length : hashStart;
   const query = url.slice(queryStart + 1, queryEnd);
@@ -95,7 +95,7 @@ export function redactUrlQuery(url: string | undefined): string | undefined {
     .join('&');
   // 断片はサーバーへ届かない前提だが、届いた場合も記録しない
   const fragment = hashStart === -1 ? '' : `#${REDACTED}`;
-  return `${url.slice(0, queryStart)}?${redacted}${fragment}`;
+  return `${redactUploadPath(url.slice(0, queryStart))}?${redacted}${fragment}`;
 }
 
 /** 自由な文を走査する長さの上限。超えた文は全体を伏せ字にする（要件48.8） */
@@ -110,6 +110,28 @@ const CREDENTIAL_TEXT_KEYS: ReadonlySet<string> = new Set([
   'authorization',
   'proxyauthorization',
 ]);
+
+/** この語で終わるキーは認証情報とみなす（`_`・`-`・大文字小文字を除いた綴り。要件52.5） */
+const CREDENTIAL_KEY_SUFFIX = /(?:token|password|secret|apikey)$/;
+
+/**
+ * 文の中のクエリの `?キー=値`・`&キー=値`（要件52.1）
+ *
+ * 要件52 の規則はいずれも、繰り返しに上限を付けるか開始の位置を絞り、走査を文の長さに比例させる。
+ */
+const TEXT_QUERY_PAIR = /([?&])([^=&?#\s"'<>]{1,64})=([^&#\s"'<>]+)/g;
+/** 接続先の `方式://利用者:パスワード@` のパスワード（要件52.2） */
+const URL_PASSWORD =
+  /((?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{1,15}:\/\/[^\s/?#@:"'<>]{0,256}:)[^\s/?#"'<>]{1,512}@/g;
+/** JWT の形の値（要件52.3） */
+const JWT_VALUE =
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{1,8192}\.[A-Za-z0-9_-]{1,32768}(?:\.[A-Za-z0-9_-]{0,8192}){0,3}/g;
+/** 1回限りのアップロード先の識別子（要件52.4） */
+const UPLOAD_SLOT_PATH = /(\/connector-uploads\/)[^\s"'<>`?#/]{1,256}/g;
+
+function redactUploadPath(text: string): string {
+  return text.replace(UPLOAD_SLOT_PATH, `$1${REDACTED}`);
+}
 
 /** 値に認証方式の語が先に来るキー */
 const AUTHORIZATION_TEXT_KEYS: ReadonlySet<string> = new Set([
@@ -298,7 +320,9 @@ function scanAndRedact(text: string): string {
   while ((match = tokens.exec(text)) !== null) {
     const key = normalizeTextKey(match[0]);
     const contextual = key === 'code' || key === 'state';
-    if (!contextual && !CREDENTIAL_TEXT_KEYS.has(key)) continue;
+    if (!contextual && !CREDENTIAL_TEXT_KEYS.has(key) && !CREDENTIAL_KEY_SUFFIX.test(key)) {
+      continue;
+    }
 
     const tokenEnd = match.index + match[0].length;
     KEY_TAIL.lastIndex = tokenEnd;
@@ -319,7 +343,7 @@ function scanAndRedact(text: string): string {
 }
 
 /**
- * エラーの文などの自由な文字列から OAuth の値を伏せる（要件48.8）
+ * エラーの文などの自由な文字列から認証情報を伏せる（要件48.8、52）
  *
  * `key=value`（URL・フォーム）、`key: value`、JSON とオブジェクトの表記を線形の走査で扱う。
  * `code`・`state` は URL とフォームの形では常に伏せ、それ以外ではエラーコードや状態の語だけを残す。
@@ -328,7 +352,14 @@ function scanAndRedact(text: string): string {
 export function redactSensitiveText(text: string): string {
   if (text.length > MAX_SCANNED_TEXT_LENGTH) return REDACTED;
   try {
-    return scanAndRedact(text).replace(BEARER_VALUE, `$1${REDACTED}`);
+    const scanned = scanAndRedact(text)
+      .replace(BEARER_VALUE, `$1${REDACTED}`)
+      .replace(TEXT_QUERY_PAIR, (pair, separator: string, key: string) =>
+        isSensitiveQueryKey(key) ? `${separator}${key}=${REDACTED}` : pair
+      )
+      .replace(URL_PASSWORD, `$1${REDACTED}@`)
+      .replace(JWT_VALUE, REDACTED);
+    return redactUploadPath(scanned);
   } catch {
     return REDACTED;
   }

@@ -2533,3 +2533,32 @@ _起票元: `/kiro-validate-impl user-authentication`（2026-09-28、HEAD `a4768
   - 単体試験で、本番の拒否・空の指定・本番以外を確かめる。E2E は起動を止める挙動を扱えないため、除外に登録する
   - _Requirements: 42.11_
 
+
+## タスク82: アプリケーションログとエラー監視の伏せ字（要件52、2026-12-25 の利用者の指示）
+
+- [x] 82.1 文の伏せ処理に規則を足す
+  - `backend/src/utils/url-query-redaction.ts` の `redactSensitiveText` が、design「Requirements 52」の 5 つの規則（文の中のクエリ、接続先のパスワード、JWT、アップロード先、認証情報のキーと値）の値だけを伏せる。`redactUrlQuery` はアップロード先の識別子も伏せる
+  - 単体試験で、実測で素通りした値が伏せられること、ホスト名・経路・機密でないクエリ・UUID・エラーコード・スタックの位置が残ること、`code`・`state` の扱いが変わらないこと、上限の長さの敵対的な入力が時間内に終わることを確かめる
+  - _Requirements: 52.1, 52.2, 52.3, 52.4, 52.5, 52.7, 52.8_
+- [x] 82.2 ログの素通りの経路を塞ぐ
+  - `loggerHooks` が、`err`・`error`・`req`・`res` 以外の付帯する項目の文字列も伏せる（`code`・`state` は伏せない）
+  - `backend/src/routes/jwks.routes.ts`・`backend/src/middleware/RedisRateLimitStore.ts`・`backend/src/app.ts` の `console` の出力を共通の logger に置き換える
+  - logger の実際の出力を読む単体試験で確かめる
+  - _Requirements: 52.6, 52.7_
+  - _Depends: 82.1_
+- [x] 82.3 エラー監視の素通りの項目を塞ぐ
+  - `scrubSentryEvent` と `scrubSentryBreadcrumb` が、`extra`・`contexts`・breadcrumb の `data` の文字列も伏せる
+  - 単体試験で、付帯の情報に入れた値が送る事象に残らないことを確かめる
+  - _Requirements: 52.6_
+  - _Depends: 82.1_
+- [x] 82.4 総合の確認
+  - アクセスログの結合の確認で、アップロードの受け口の URL の識別子が伏せられることを確かめる
+  - 要件52 の受入基準を `e2e/requirement-exclusions.json` に、代わりの確かめ方とともに登録する
+  - 全体の単体・結合の試験、要件カバレッジ、設計の検査が通る。connector の伏せ方の既存の試験が変わらず通る
+  - _Requirements: 52.1, 52.2, 52.3, 52.4, 52.5, 52.6, 52.7, 52.8_
+  - _Depends: 82.2, 82.3_
+
+**タスク82の記録（2026-12-25）**:
+- 単体は 342 ファイル・9,491 件が成功した。結合は 180 ファイル・2,753 件を流し、1 件だけが失敗した。`connector-upload-routes.integration.test.ts` が経路の記録の確認にアップロード先の識別子を含む URL を使っていたためで、要件52.4 に合わせて伏せた経路の確認へ改めた（当該ファイル 27 件は成功）。
+- 付帯する項目の伏せ処理は、`toJSON` を持つ値（Decimal・URL など）を JSON の出力の形にしてから伏せる。
+- `app.ts`・`jwks.routes.ts`・`RedisRateLimitStore.ts` の `console` を logger に置き換え、対応する単体試験の監視の対象を改めた。

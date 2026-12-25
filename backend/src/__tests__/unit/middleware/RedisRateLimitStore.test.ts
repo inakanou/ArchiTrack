@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RedisRateLimitStore } from '../../../middleware/RedisRateLimitStore.js';
 import type Redis from 'ioredis';
 import type { Options } from 'express-rate-limit';
+import logger from '../../../utils/logger.js';
 
 describe('RedisRateLimitStore', () => {
   let mockRedisClient: Partial<Redis>;
@@ -103,24 +104,23 @@ describe('RedisRateLimitStore', () => {
       'スクリプトの応答が想定外（%j）ならメモリの記録へ退避すること',
       async (reply) => {
         vi.mocked(mockRedisClient.eval!).mockResolvedValue(reply);
-        const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.mocked(logger.warn).mockClear();
 
         const result = await store.increment('test-key');
 
         expect(result.totalHits).toBe(1);
         expect(result.resetTime).toBeInstanceOf(Date);
-        expect(consoleWarnSpy).toHaveBeenCalledWith(
-          'Redis error during increment, falling back to memory store:',
-          expect.any(Error)
+        expect(logger.warn).toHaveBeenCalledWith(
+          { err: expect.any(Error) },
+          'Redis error during increment, falling back to memory store'
         );
-        consoleWarnSpy.mockRestore();
       }
     );
 
     it('Redisエラー時にメモリの記録へ退避して数え続けること', async () => {
       vi.mocked(mockRedisClient.eval!).mockRejectedValue(new Error('Redis connection error'));
 
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(logger.warn).mockClear();
 
       const result = await store.increment('test-key');
       const again = await store.increment('test-key');
@@ -128,12 +128,10 @@ describe('RedisRateLimitStore', () => {
       expect(result.totalHits).toBe(1);
       expect(result.resetTime).toBeInstanceOf(Date);
       expect(again.totalHits).toBe(2);
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        'Redis error during increment, falling back to memory store:',
-        expect.any(Error)
+      expect(logger.warn).toHaveBeenCalledWith(
+        { err: expect.any(Error) },
+        'Redis error during increment, falling back to memory store'
       );
-
-      consoleWarnSpy.mockRestore();
     });
   });
 
@@ -162,16 +160,14 @@ describe('RedisRateLimitStore', () => {
     it('Redisエラー時に警告を出力すること', async () => {
       vi.mocked(mockRedisClient.decr!).mockRejectedValue(new Error('Redis error'));
 
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(logger.warn).mockClear();
 
       await store.decrement('test-key');
 
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        'Redis error during decrement:',
-        expect.any(Error)
+      expect(logger.warn).toHaveBeenCalledWith(
+        { err: expect.any(Error) },
+        'Redis error during decrement'
       );
-
-      consoleWarnSpy.mockRestore();
     });
   });
 
@@ -200,13 +196,14 @@ describe('RedisRateLimitStore', () => {
     it('Redisエラー時に警告を出力すること', async () => {
       vi.mocked(mockRedisClient.del!).mockRejectedValue(new Error('Redis error'));
 
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(logger.warn).mockClear();
 
       await store.resetKey('test-key');
 
-      expect(consoleWarnSpy).toHaveBeenCalledWith('Redis error during reset:', expect.any(Error));
-
-      consoleWarnSpy.mockRestore();
+      expect(logger.warn).toHaveBeenCalledWith(
+        { err: expect.any(Error) },
+        'Redis error during reset'
+      );
     });
   });
 

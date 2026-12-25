@@ -7518,3 +7518,67 @@ erDiagram
 - `frontend/nginx.conf` の `location ^~ /api/` と `location = /csrf-token` で、`$request_uri` のパスの部分（`?` の前）が次を含むとき 400 を返す: `/.`・`/..` の区切り、`%2e`・`%2f`・`%5c`（大文字小文字を問わない）。`/api/` はパスの先頭が字面どおり `/api/` であること、`/csrf-token` はパスが字面どおり `/csrf-token` であることも求める（`//api/x`・`/%61pi/x` を拒む）。
 - `/api/` は `%` を一律には拒まない。クエリの値は対象にしない。
 - 試験は実 nginx の E2E（`e2e/specs/integration/api-proxy-path-normalization.spec.ts`）で、拒む形と通る形を確かめる。
+
+## Requirements 52: アプリケーションログとエラー監視の伏せ字
+
+### 概要
+
+記録とエラー監視が共通で使う文の伏せ処理を広げ、素通りしている経路を同じ処理に通す。新しい部品と依存は足さない。対象は Backend だけである。
+
+**現状（2026-12-25 の調査）**:
+
+- 文の伏せ処理 `redactSensitiveText`（`backend/src/utils/url-query-redaction.ts`）は、OAuth の値と Bearer の値だけを扱う
+- ログの文の引数とエラーの項目はこの処理を通るが、エラー以外の付帯する項目（例: `{ url }`）の文字列は通らない
+- エラー監視は `extra`（`captureException` に渡す付帯の情報）と breadcrumb の URL 以外の項目を伏せていない
+- `console` を直接使う箇所（`backend/src/routes/jwks.routes.ts`、`backend/src/middleware/RedisRateLimitStore.ts`、`backend/src/app.ts`）は、どの伏せ処理も通らない
+
+### 伏せる規則
+
+`redactSensitiveText` に次を足す。どれも値だけを `[REDACTED]` に置き換える。
+
+| 規則 | 対象 | 残すもの | 要件 |
+|---|---|---|---|
+| 文の中のクエリ | `?`・`&` に続くキーが `SENSITIVE_QUERY_KEYS` に当たる値 | ホスト名・経路・他のクエリ | 52.1、52.7 |
+| 接続先のパスワード | `方式://利用者:パスワード@` のパスワード | 方式・利用者名・ホスト名 | 52.2、52.7 |
+| JWT | `eyJ` で始まり `.` で区切られた 2〜3 部分 | 前後の文 | 52.3 |
+| アップロード先 | `/connector-uploads/` の後の部分 | 経路の接頭辞 | 52.4 |
+| 認証情報のキーと値 | 区切り（`_`・`-`）と大文字小文字を除いた綴りが `token`・`password`・`secret`・`apikey` で終わるキーの値 | キーの名前 | 52.5 |
+
+- キーと値は、既存の走査（`KEY_TOKEN`・`KEY_TAIL`・`readValueRange`）の判定に語尾の一致を足して扱う。`code`・`state` の既存の扱いは変えない。
+- 語尾の一致は、`Unexpected token: }` のような区切りのある文の値も伏せる。漏らさない側に倒し、この読みにくさは受け入れる。
+- `redactUrlQuery` にもアップロード先の規則を当てる。アクセスログの URL が経路に識別子を持つためである（52.4）。項目名 `slotId` で記録する識別子は伏せない。
+- 正規表現は繰り返しに上限を付け、入れ子の繰り返しを作らない。長さの上限と失敗時の全体の伏せ字は、既存のまま使う（52.8）。
+- connector の `backend/src/connector/tool-errors.ts` の伏せ方（URL の全体・不透明なトークン）は、この規則より厳しいため変えない。
+
+### 通す経路
+
+| 経路 | 変更 | 要件 |
+|---|---|---|
+| ログの文の引数・エラーの項目・要求の入れ物 | 変更なし（上の規則が効く） | 52.6 |
+| ログのエラー以外の付帯する項目 | `loggerHooks` で、`err`・`error`・`req`・`res` 以外の項目を `log-error-serializer.ts` の伏せ処理に通す。`code`・`state` は伏せない | 52.6、52.7 |
+| エラー監視の `extra`・`contexts`・breadcrumb の `data` の文字列 | `scrubSentryEvent`・`scrubSentryBreadcrumb` で同じ伏せ処理に通す | 52.6 |
+| `console` を直接使う上の 3 ファイル | 共通の logger に置き換える | 52.6 |
+
+- `backend/src/scripts/` の CLI と、起動前の環境変数の検査（`backend/src/config/env.ts`）の出力は対象にしない。CLI は失敗をエラーの種類だけで出し、環境変数の検査は値を出力しない作りを保つ。
+- logger の子に束ねる項目（`child` の bindings）は対象にしない。識別子だけを束ねる。
+
+### Requirements Traceability
+
+| Requirement | Summary | Components | Interfaces | Flows |
+|---|---|---|---|---|
+| 52.1 | 文の中の URL のクエリ | UrlQueryRedaction | redactSensitiveText | — |
+| 52.2 | 接続先のパスワード | UrlQueryRedaction | redactSensitiveText | — |
+| 52.3 | JWT | UrlQueryRedaction | redactSensitiveText | — |
+| 52.4 | アップロード先の識別子 | UrlQueryRedaction | redactSensitiveText, redactUrlQuery | — |
+| 52.5 | 認証情報のキーと値 | UrlQueryRedaction | redactSensitiveText | — |
+| 52.6 | ログとエラー監視の両方 | Logger, SentryScrubber | loggerHooks, scrubSentryEvent | — |
+| 52.7 | 調査に使う情報を残す | UrlQueryRedaction, Logger | redactSensitiveText | — |
+| 52.8 | 失敗と長すぎる文 | UrlQueryRedaction | redactSensitiveText | — |
+
+確かめ方は次の Testing Strategy による。
+
+### Testing Strategy
+
+- 単体：要件の追加の根拠にした実測の値（署名つき URL、`token=`、裸の JWT、アップロード先の URL、`password=`、`api_key=`、接続文字列）を、伏せられることの例にする。残すべき値（ホスト名、経路、UUID、エラーコード、スタックの位置）も同じ試験で確かめる。
+- 単体：上限の長さの敵対的な入力で、処理が時間内に終わることを確かめる。
+- E2E：記録の中身は画面と API から観測できないため、要件カバレッジの E2E の対象外として登録し、単体と結合で確かめる。

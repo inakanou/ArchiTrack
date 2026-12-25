@@ -1364,8 +1364,9 @@ describe('アップロードの受け口（統合・実 DB・実 Redis）', () =
         404, 415, 200, 409, 404, 404, 404, 404, 404, 404, 429,
       ]);
       const logs = readLogs();
-      // 経路の記録は残っている（何も記録しないことで通っていない）
-      expect(logs).toContain(uploadPath(issued.slotId));
+      // 経路の記録は残っている（何も記録しないことで通っていない）。識別子は伏せる（user-authentication 要件52.4）
+      expect(logs).toContain(uploadPath('[REDACTED]'));
+      expect(logs).not.toContain(uploadPath(issued.slotId));
       for (const secret of [issued.token, wrongToken]) {
         expect(logs).not.toContain(secret);
         for (const response of responses) {

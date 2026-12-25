@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import getPrismaClient from './db.js';
 import redis from './redis.js';
 import { httpLogger } from './middleware/logger.middleware.js';
+import logger from './utils/logger.js';
 import {
   apiLimiter,
   healthCheckLimiter,
@@ -256,7 +257,7 @@ if (runtimeMode.isDevelopmentFeatureEnabled()) {
     });
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
-    console.warn('Swagger spec not available:', err.message);
+    logger.warn({ err }, 'Swagger spec not available');
   }
 }
 

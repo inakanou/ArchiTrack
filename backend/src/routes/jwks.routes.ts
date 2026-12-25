@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import * as jose from 'jose';
 import crypto from 'crypto';
+import logger from '../utils/logger.js';
 
 const router = Router();
 
@@ -85,7 +86,7 @@ router.get('/jwks.json', async (_req, res) => {
     // JWKS形式でレスポンス
     res.json({ keys });
   } catch (error) {
-    console.error('JWKS endpoint error', error);
+    logger.error({ err: error }, 'JWKS endpoint error');
     res.status(500).json({ error: 'Internal server error' });
   }
 });
