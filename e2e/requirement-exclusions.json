@@ -1919,6 +1919,19 @@
       }
     },
     {
+      "id": "user-authentication/REQ-42.11",
+      "requirement": "user-authentication/REQ-42: 管理用エンドポイントとログ・エラー応答の機密保護",
+      "title": "本番で公開 URL が設定されていると起動を止める",
+      "criterionText": "IF 本番の実行環境でファイル保存先の公開URL（署名なしで読み取れるURL）が設定されている THEN Backend Serviceは起動時にエラーで停止しなければならない",
+      "reason": "起動そのものを止める挙動は、起動済みのアプリを操作する E2E では扱えないためE2E範囲外",
+      "category": "infrastructure",
+      "alternativeVerification": {
+        "method": "unit-test",
+        "tool": "Vitest",
+        "description": "backend/src/__tests__/unit/config/runtime-mode.test.ts（@requirement user-authentication/REQ-42.11）が、本番で R2_PUBLIC_URL が設定されていると例外を投げて値を含めないこと、空の指定と本番以外では投げないことを主張する。起動の経路（index.ts）と起動前の検査（check-env.ts）は同じ判定を呼ぶ"
+      }
+    },
+    {
       "id": "user-authentication/REQ-51.4",
       "requirement": "user-authentication/REQ-51: 外部アプリからの要求の制限と監査",
       "title": "外部アプリからの要求の利用者ごとの回数制限",
@@ -2207,11 +2220,11 @@
     }
   },
   "summary": {
-    "totalExclusions": 161,
+    "totalExclusions": 162,
     "byCategory": {
       "data-integrity": 24,
       "fault-tolerance": 8,
-      "infrastructure": 55,
+      "infrastructure": 56,
       "integration-test": 48,
       "performance": 19,
       "security": 7

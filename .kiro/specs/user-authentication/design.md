@@ -5349,6 +5349,7 @@ sequenceDiagram
 | 42.8 | DB 障害の詳細を返さない | AuthService, ErrorHandler | 認証系の応答 | — |
 | 42.9 | 実行環境の指定が無いときの開発用機能 | RuntimeMode | `isDevelopmentFeatureEnabled` | — |
 | 42.10 | 正規化の前後で経路が変わりうる API・CSRF のパスを中継しない | FrontendNginxConfig | `location ^~ /api/`、`location = /csrf-token` | — |
+| 42.11 | 本番で公開 URL が設定されていると起動を止める | RuntimeMode | `assertProductionPrerequisites` | — |
 | 43.1-43.2, 43.4-43.7 | 異常の検知・通知の内容・抑止・設定 | SecurityAnomalyMonitor, AdminNotificationService, ExportAuditService | `SecurityAnomalyMonitor.observe` | — |
 | 43.3 | 429・5xx の急増 | SecurityAnomalyMonitor, RateLimitPolicy, ErrorHandler | `SecurityAnomalyMonitor.observe` | — |
 | 43.8, 43.9 | 利用者ごとの抑止・通知の総数の上限と溢れ分の通知 | SecurityAnomalyMonitor, ScheduledJobRunner | `SecurityAnomalyMonitor.observe`、`security-anomaly-overflow-summary` | — |
@@ -5704,7 +5705,7 @@ interface AuthenticatedUserStateService {
 | Field | Detail |
 |-------|--------|
 | Intent | 開発用機能の有効化と本番の前提を一箇所で判定する |
-| Requirements | 35.6, 41.3, 42.9 |
+| Requirements | 35.6, 41.3, 42.9, 42.11 |
 
 ```typescript
 type RuntimeKind = 'production' | 'development' | 'test' | 'unspecified';
@@ -5718,6 +5719,7 @@ interface RuntimeMode {
 ```
 - API ドキュメント（`/docs`）とエラー応答のスタックトレースは `isDevelopmentFeatureEnabled()` のときだけ有効にする（42.9）
 - `assertProductionPrerequisites` は `kind()` が `production` のとき、`ARCHIVE_ENCRYPTION_KEY`（64 桁の 16 進）、`TRUST_PROXY_HOPS`、`REDIS_URL` の欠落で例外を投げ、`index.ts` は起動を止める（41.3）
+- 同じ検査で、`R2_PUBLIC_URL` に空でない値があれば例外を投げる（42.11）。例外の文には変数名だけを含め、値を含めない。起動前の環境変数の検査（`check-env.ts`）も同じ判定を通る
 
 #### アカウント
 

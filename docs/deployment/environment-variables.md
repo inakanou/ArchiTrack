@@ -50,7 +50,7 @@
 | `R2_ACCESS_KEY_ID` | R2アクセスキーID | **必須**（r2） | なし | R2 APIトークンで生成 |
 | `R2_SECRET_ACCESS_KEY` | R2シークレットアクセスキー | **必須**（r2） | なし | R2 APIトークンで生成 |
 | `R2_BUCKET_NAME` | R2バケット名 | **必須**（r2） | なし | 例: `architrack-images` |
-| `R2_PUBLIC_URL` | R2公開URL（CDN） | 任意 | なし | パブリックバケットの場合 |
+| `R2_PUBLIC_URL` | R2公開URL（CDN） | 任意 | なし | 開発・試験だけ。本番（`NODE_ENV=production`。staging を含む）で設定すると backend が起動を止める |
 
 > 詳細は[ストレージ構成](../architecture/storage-configuration.md)を参照してください。
 
@@ -206,7 +206,7 @@ R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
 R2_ACCESS_KEY_ID=<your-access-key-id>
 R2_SECRET_ACCESS_KEY=<your-secret-access-key>
 R2_BUCKET_NAME=architrack-images
-# R2_PUBLIC_URL=https://images.your-domain.com  # パブリックバケットの場合（オプション）
+# R2_PUBLIC_URL は本番の実行環境では設定しない（設定すると backend が起動を止める）
 
 # 初期管理者アカウント
 INITIAL_ADMIN_EMAIL=admin@example.com

@@ -7,7 +7,8 @@
  * ここではその既定値を使わず process.env.NODE_ENV をそのまま読む。
  *
  * 本番では監査ログのアーカイブの鍵・信頼する中継の段数・キャッシュ基盤の接続先が
- * 欠けると起動を止める（要件41.3、要件35.1）。
+ * 欠けると起動を止める（要件41.3、要件35.1）。R2 の公開 URL が設定されていても起動を止める
+ * （署名なしで画像や仮置きのファイルを読める状態にしない。要件42.11）。
  *
  * 試行回数の制限の無効化は、試験の明示か、開発での DISABLE_RATE_LIMIT の明示に限る。
  * 本番では無効化の変数を読まない（要件35.6）。
@@ -24,19 +25,19 @@ export interface RuntimeMode {
   isDevelopmentFeatureEnabled(): boolean;
   /** 試行回数の制限を外してよいか（'test' の明示、または 'development' で DISABLE_RATE_LIMIT==='true'） */
   isRateLimitBypassAllowed(): boolean;
-  /** 本番の前提の欠落で例外を投げる（本番以外では何もしない） */
+  /** 本番の前提を満たさないと例外を投げる（本番以外では何もしない） */
   assertProductionPrerequisites(): void;
 }
 
 /**
- * 本番の前提の欠落を表す例外（メッセージには変数名だけを含め、値を含めない）
+ * 本番の前提の不成立を表す例外（メッセージには変数名だけを含め、値を含めない）
  */
 export class ProductionPrerequisiteError extends Error {
   constructor(readonly missing: readonly string[]) {
     super(
       'Production prerequisites are missing or invalid: ' +
         missing.join(', ') +
-        '. Set them before starting the backend in production.'
+        '. Fix them before starting the backend in production.'
     );
     this.name = 'ProductionPrerequisiteError';
   }
@@ -90,6 +91,9 @@ export function createRuntimeMode(source: NodeJS.ProcessEnv = process.env): Runt
       }
       if (isBlank(source.REDIS_URL)) {
         missing.push('REDIS_URL');
+      }
+      if (!isBlank(source.R2_PUBLIC_URL)) {
+        missing.push('R2_PUBLIC_URL (must not be set)');
       }
 
       if (missing.length > 0) {
