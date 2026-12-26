@@ -95,6 +95,19 @@ beforeEach(() => {
 
 describe('アクセスログのクエリの伏せ字', () => {
   /**
+   * @requirement user-authentication/REQ-52.4
+   */
+  it('アップロードの受け口の URL の識別子が記録のどこにも出ない', async () => {
+    const slotId = '0b6c2a1e-1111-4222-8333-444455556666';
+
+    const { line, raw } = await send(`/connector-uploads/${slotId}`);
+
+    expect(raw).not.toContain(slotId);
+    expect(line.req.url).toBe('/connector-uploads/[REDACTED]');
+    expect(line.msg).toBe('GET /connector-uploads/[REDACTED]');
+  });
+
+  /**
    * @requirement user-authentication/REQ-37.3
    * @requirement user-authentication/REQ-42.3
    */

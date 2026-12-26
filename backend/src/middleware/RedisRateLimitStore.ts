@@ -1,5 +1,6 @@
 import { MemoryStore, type Store, type IncrementResponse, type Options } from 'express-rate-limit';
 import type { default as RedisType } from 'ioredis';
+import logger from '../utils/logger.js';
 
 /**
  * 加算と期限の設定を原子的に行う。期限の無いキー（新規、または過去に設定を失敗して残ったもの）に
@@ -93,7 +94,7 @@ export class RedisRateLimitStore implements Store {
       };
     } catch (error) {
       // Redisエラー時はメモリの記録へ退避する（制限は外さない）
-      console.warn('Redis error during increment, falling back to memory store:', error);
+      logger.warn({ err: error }, 'Redis error during increment, falling back to memory store');
       return this.incrementInMemory(key);
     }
   }
@@ -113,7 +114,7 @@ export class RedisRateLimitStore implements Store {
     try {
       await client.decr(redisKey);
     } catch (error) {
-      console.warn('Redis error during decrement:', error);
+      logger.warn({ err: error }, 'Redis error during decrement');
       await this.fallback.decrement(key);
     }
   }
@@ -133,7 +134,7 @@ export class RedisRateLimitStore implements Store {
     try {
       await client.del(redisKey);
     } catch (error) {
-      console.warn('Redis error during reset:', error);
+      logger.warn({ err: error }, 'Redis error during reset');
     }
   }
 }

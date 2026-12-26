@@ -2,6 +2,7 @@ import pino from 'pino';
 import {
   redactLogMessage,
   sanitizeLogContainer,
+  sanitizeLogFields,
   sanitizeLogHeaders,
   serializeLogError,
 } from './log-error-serializer.js';
@@ -106,7 +107,11 @@ export const loggerSerializers = {
   headers: sanitizeLogHeaders,
 };
 
-/** メッセージの文の機密を伏せる（`logger.error(err)` は err.message がそのまま msg になる。要件48.8） */
+/**
+ * メッセージの文と付帯する項目の機密を伏せる（要件48.8、52.6）
+ *
+ * `logger.error(err)` は err.message がそのまま msg になる。
+ */
 export const loggerHooks = {
   logMethod(this: pino.Logger, args: unknown[], method: (...values: unknown[]) => void): void {
     const [first, second] = args;
@@ -114,13 +119,13 @@ export const loggerHooks = {
       method.apply(this, [first, redactLogMessage(first)]);
       return;
     }
-    const messageAt = typeof first === 'string' ? 0 : typeof second === 'string' ? 1 : -1;
-    if (messageAt === -1) {
-      method.apply(this, args);
-      return;
+    // 文と差し込みの引数
+    const safe = args.map((value) =>
+      typeof value === 'string' ? redactSensitiveText(value) : value
+    );
+    if (typeof first === 'object' && first !== null && !(first instanceof Error)) {
+      safe[0] = sanitizeLogFields(first);
     }
-    const safe = [...args];
-    safe[messageAt] = redactSensitiveText(args[messageAt] as string);
     method.apply(this, safe);
   },
 };

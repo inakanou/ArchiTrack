@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/node';
 import { nodeProfilingIntegration } from '@sentry/profiling-node';
 import logger from './logger.js';
+import { sanitizeLogFields } from './log-error-serializer.js';
 import {
   hasRequestBodyParseError,
   redactSensitiveText,
@@ -51,6 +52,10 @@ function scrubEventText(event: Sentry.Event, originalException?: unknown): void 
  */
 export function scrubSentryEvent<T extends Sentry.Event>(event: T, originalException?: unknown): T {
   scrubEventText(event, originalException);
+  // 呼び出し元が付ける付帯の情報（要件52.6）
+  if (event.extra) event.extra = sanitizeLogFields(event.extra);
+  if (event.contexts)
+    event.contexts = sanitizeLogFields(event.contexts) as Sentry.Event['contexts'];
 
   const request = event.request;
   if (!request) return event;
@@ -99,6 +104,7 @@ export function scrubSentryBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Bre
   if (typeof data['http.fragment'] === 'string' && data['http.fragment'] !== '') {
     data['http.fragment'] = '#[REDACTED]';
   }
+  breadcrumb.data = sanitizeLogFields(data);
   return breadcrumb;
 }
 

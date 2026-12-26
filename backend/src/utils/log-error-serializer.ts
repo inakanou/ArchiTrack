@@ -117,6 +117,11 @@ function sanitizeValue(value: unknown, context: SanitizeContext): unknown {
   if (context.seen.has(value)) return CIRCULAR;
   context.seen.add(value);
   try {
+    // JSON の出力の形を持つ値（Decimal・URL など）は、内部の項目ではなくその形を伏せる
+    const { toJSON } = value as { toJSON?: unknown };
+    if (!(value instanceof Error) && typeof toJSON === 'function') {
+      return sanitizeValue(toJSON.call(value), { ...context, depth: context.depth + 1 });
+    }
     if (Array.isArray(value)) {
       const items = value
         .slice(0, MAX_ENTRIES)
@@ -165,6 +170,41 @@ export function sanitizeLogContainer(value: unknown): unknown {
 /** ヘッダーを伏せる */
 export function sanitizeLogHeaders(value: unknown): unknown {
   return safely(() => sanitizeValue(value, rootContext({ headers: true })));
+}
+
+/** シリアライザーか pino の redact が扱う項目（要件52.6） */
+const SERIALIZED_LOG_KEYS: ReadonlySet<string> = new Set([
+  'err',
+  'error',
+  'req',
+  'res',
+  'body',
+  'query',
+  'params',
+  'headers',
+]);
+
+/**
+ * 付帯する項目の文字列と機密のキーを伏せる（要件52.6、52.7）
+ *
+ * `code`・`state` は診断のために残す。シリアライザーが扱う項目はそのまま返す。
+ */
+export function sanitizeLogFields(fields: object): Record<string, unknown> {
+  try {
+    const source = fields as Record<string, unknown>;
+    const keys = Object.keys(source);
+    const output = sanitizeEntries(
+      source,
+      keys.filter((key) => !SERIALIZED_LOG_KEYS.has(key)),
+      rootContext({})
+    );
+    for (const key of keys) {
+      if (SERIALIZED_LOG_KEYS.has(key)) output[key] = source[key];
+    }
+    return output;
+  } catch {
+    return { fields: CENSOR };
+  }
 }
 
 /** `logger.error(err)` の msg に使う文 */
