@@ -637,6 +637,12 @@ test.describe('プロジェクト管理 アクセシビリティテスト', () =
         timeout: getTimeout(10000),
       });
 
+      // Escキーを受け取る処理は描画の後に登録されるため、見出しの表示だけでは押下を取りこぼす。
+      // 同じ時点で行われる初期フォーカスの移動を待ってから押す
+      await expect(
+        page.getByRole('dialog').getByRole('button', { name: 'キャンセル' })
+      ).toBeFocused({ timeout: getTimeout(5000) });
+
       // Escキーでダイアログを閉じる
       await page.keyboard.press('Escape');
 

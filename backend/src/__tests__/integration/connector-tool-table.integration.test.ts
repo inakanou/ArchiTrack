@@ -350,7 +350,8 @@ describe('本物の操作の表を /mcp を通して確かめる（タスク7）
         },
         {
           name: 'search_similar_prices',
-          args: { name: `${MARK}-no-match-${randomUUID()}` },
+          // 接頭辞を付けると、前提で作る明細の名前との近さがしきい値の前後になり、まれに一致する
+          args: { name: randomUUID() },
           kind: 'connector_similar_prices',
           itemCount: 0,
         },
