@@ -3,7 +3,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import {
+  AUDIT_ACTION_GROUPS,
+  AUDIT_ACTION_LABELS,
   CLAUDE_VISION_AUDIT_ACTIONS,
   CLAUDE_VISION_AUDIT_ACTION_LABELS,
   PROJECT_PURGE_AUDIT_ACTIONS,
@@ -378,5 +382,42 @@ describe('2FA のバックアップコードの使用の種別', () => {
     expect(TWO_FACTOR_BACKUP_CODE_AUDIT_ACTION_LABELS.TWO_FACTOR_BACKUP_CODE_USED).toBe(
       '2FAバックアップコード使用'
     );
+  });
+});
+
+/**
+ * 全種別の表示名と絞り込みの並び（user-authentication タスク83.1）
+ *
+ * @requirement user-authentication/REQ-53.1
+ * @requirement user-authentication/REQ-53.3
+ */
+describe('監査ログの全種別の定義', () => {
+  /** ソースの `export type AuditLogAction` の型の定義から種別を読む（注釈は除く） */
+  const actionsOf = (relativePath: string): string[] => {
+    const source = readFileSync(join(__dirname, relativePath), 'utf-8').replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+      ''
+    );
+    const body = source.slice(source.indexOf('export type AuditLogAction'));
+    return [...body.slice(0, body.indexOf(';')).matchAll(/'([A-Z0-9_]+)'/g)].map((m) => m[1]!);
+  };
+  const backendActions = actionsOf('../../../../backend/src/types/audit-log.types.ts');
+  const groupedActions: string[] = AUDIT_ACTION_GROUPS.flatMap((group) => [...group.actions]);
+
+  it('backend の種別と frontend の型の種別が同じ集合である', () => {
+    expect(backendActions.length).toBeGreaterThan(90);
+    expect(actionsOf('../../types/audit-log.types.ts').sort()).toEqual([...backendActions].sort());
+  });
+
+  it('絞り込みの分類は backend の全種別を 1 回ずつ持つ', () => {
+    expect([...groupedActions].sort()).toEqual([...backendActions].sort());
+  });
+
+  it('全種別に日本語を含む表示名があり、重ならない', () => {
+    const labels = backendActions.map(
+      (action) => (AUDIT_ACTION_LABELS as Record<string, string>)[action] ?? ''
+    );
+    expect(labels.filter((label) => !/[\u3040-\u30ff\u4e00-\u9fff]/.test(label))).toEqual([]);
+    expect(new Set(labels).size).toBe(labels.length);
   });
 });

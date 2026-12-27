@@ -7582,3 +7582,85 @@ erDiagram
 - 単体：要件の追加の根拠にした実測の値（署名つき URL、`token=`、裸の JWT、アップロード先の URL、`password=`、`api_key=`、接続文字列）を、伏せられることの例にする。残すべき値（ホスト名、経路、UUID、エラーコード、スタックの位置）も同じ試験で確かめる。
 - 単体：上限の長さの敵対的な入力で、処理が時間内に終わることを確かめる。
 - E2E：記録の中身は画面と API から観測できないため、要件カバレッジの E2E の対象外として登録し、単体と結合で確かめる。
+
+## Requirements 53: 監査ログの種別の表示名
+
+### 概要
+
+画面の種別の定義を backend と同じ 97 個にそろえ、表示名と絞り込みを 1 つの定義から作る。対象は Frontend だけで、API・記録の形・JSON の出力は変えない。
+
+### 定義の持ち方
+
+- `frontend/src/types/audit-log.types.ts` の `AuditLogAction` に、無い 48 個を足す。
+- `frontend/src/utils/audit-log-actions.ts` に、分類ごとの種別の並びと、全種別の表示名 `AUDIT_ACTION_LABELS`（型は `Record<AuditLogAction, string>`）を置く。表示名の無い種別は型の検査で失敗する（53.1）。
+- `frontend/src/pages/AuditLogs.tsx` の表示名と絞り込みは、この定義から作る。絞り込みは分類ごとの `optgroup` にまとめ、97 個から探せるようにする（53.2）。
+- 既にある表示名は変えない。表示名の無い種別の符号はそのまま出す（53.4、今の動き）。
+- 画面から使われていない `frontend/src/components/AuditLogViewer.tsx` は、型を通すために共通の定義を読むだけにする。同じ部品が今持つ表示名は変えない。
+- backend との一致は、frontend の単体試験が `backend/src/types/audit-log.types.ts` の型の定義を読み、種別の集合が同じであることで確かめる。片方にだけ足すと失敗する。
+
+### 足す表示名
+
+| 分類 | 種別 | 表示名 |
+|---|---|---|
+| 権限・利用者 | `PERMISSION_CREATED` | 権限の定義の作成 |
+| 権限・利用者 | `PERMISSION_DELETED` | 権限の定義の削除 |
+| 権限・利用者 | `USER_CREATED` | ユーザー作成 |
+| 権限・利用者 | `USER_UPDATED` | ユーザー更新 |
+| 権限・利用者 | `PASSWORD_RESET_REQUESTED` | パスワード再設定の要求 |
+| 権限・利用者 | `PASSWORD_RESET_COMPLETED` | パスワード再設定の完了 |
+| プロジェクト | `PROJECT_CREATED` | プロジェクト作成 |
+| プロジェクト | `PROJECT_UPDATED` | プロジェクト更新 |
+| プロジェクト | `PROJECT_DELETED` | プロジェクト削除 |
+| プロジェクト | `PROJECT_STATUS_CHANGED` | プロジェクトのステータス変更 |
+| 取引先・会社情報 | `TRADING_PARTNER_CREATED` | 取引先作成 |
+| 取引先・会社情報 | `TRADING_PARTNER_UPDATED` | 取引先更新 |
+| 取引先・会社情報 | `TRADING_PARTNER_DELETED` | 取引先削除 |
+| 取引先・会社情報 | `TRADING_PARTNER_PERSONAL_DATA_ERASED` | 取引先の個人情報の消去 |
+| 取引先・会社情報 | `COMPANY_INFO_CREATED` | 自社情報の登録 |
+| 取引先・会社情報 | `COMPANY_INFO_UPDATED` | 自社情報の更新 |
+| 現場調査 | `SITE_SURVEY_CREATED` | 現場調査作成 |
+| 現場調査 | `SITE_SURVEY_UPDATED` | 現場調査更新 |
+| 現場調査 | `SITE_SURVEY_DELETED` | 現場調査削除 |
+| 数量表 | `QUANTITY_TABLE_CREATED` | 数量表作成 |
+| 数量表 | `QUANTITY_TABLE_UPDATED` | 数量表更新 |
+| 数量表 | `QUANTITY_TABLE_DELETED` | 数量表削除 |
+| 数量表 | `QUANTITY_TABLE_COPIED` | 数量表の複製 |
+| 数量表 | `QUANTITY_TABLE_BULK_SAVED` | 数量表の一括保存 |
+| 数量表 | `QUANTITY_GROUP_CREATED` | 数量グループ作成 |
+| 数量表 | `QUANTITY_GROUP_UPDATED` | 数量グループ更新 |
+| 数量表 | `QUANTITY_GROUP_DELETED` | 数量グループ削除 |
+| 数量表 | `QUANTITY_GROUP_COPIED` | 数量グループの複製 |
+| 数量表 | `QUANTITY_GROUPS_CREATED_FROM_SURVEY` | 現場調査からの数量グループ作成 |
+| 数量表 | `QUANTITY_ITEM_CREATED` | 数量項目作成 |
+| 数量表 | `QUANTITY_ITEM_UPDATED` | 数量項目更新 |
+| 数量表 | `QUANTITY_ITEM_DELETED` | 数量項目削除 |
+| 数量表 | `QUANTITY_ITEM_COPIED` | 数量項目の複製 |
+| 数量表 | `QUANTITY_ITEM_MOVED` | 数量項目の移動 |
+| 内訳書・見積 | `ITEMIZED_STATEMENT_CREATED` | 内訳書作成 |
+| 内訳書・見積 | `ITEMIZED_STATEMENT_UPDATED` | 内訳書更新 |
+| 内訳書・見積 | `ITEMIZED_STATEMENT_DELETED` | 内訳書削除 |
+| 内訳書・見積 | `ESTIMATE_REQUEST_CREATED` | 見積依頼作成 |
+| 内訳書・見積 | `ESTIMATE_REQUEST_UPDATED` | 見積依頼更新 |
+| 内訳書・見積 | `ESTIMATE_REQUEST_DELETED` | 見積依頼削除 |
+| 内訳書・見積 | `ESTIMATE_REQUEST_ITEMS_UPDATED` | 見積依頼の項目の更新 |
+| 内訳書・見積 | `ESTIMATE_REQUEST_STATUS_CHANGED` | 見積依頼のステータス変更 |
+| 内訳書・見積 | `RECEIVED_QUOTATION_CREATED` | 受領見積書の登録 |
+| 内訳書・見積 | `RECEIVED_QUOTATION_UPDATED` | 受領見積書の更新 |
+| 内訳書・見積 | `RECEIVED_QUOTATION_DELETED` | 受領見積書の削除 |
+| 内訳書・見積 | `ESTIMATE_CREATED` | 見積書作成 |
+| 内訳書・見積 | `ESTIMATE_UPDATED` | 見積書更新 |
+| 内訳書・見積 | `ESTIMATE_DELETED` | 見積書削除 |
+
+### Requirements Traceability
+
+| Requirement | Summary | Components | Interfaces | Flows |
+|---|---|---|---|---|
+| 53.1 | すべての種別を表示名で表示 | AuditLogActions, AuditLogsPage | AUDIT_ACTION_LABELS | — |
+| 53.2 | すべての種別で絞り込める | AuditLogsPage | 分類ごとの並び | — |
+| 53.3 | 表示名を重ねない | AuditLogActions | AUDIT_ACTION_LABELS | — |
+| 53.4 | 定義の無い種別は符号 | AuditLogsPage | 既存の表示 | — |
+
+### Testing Strategy
+
+- 単体：backend と frontend の種別の集合の一致、全種別の表示名が日本語で重ならないこと、絞り込みの選択肢が全種別を 1 回ずつ持つこと、定義の無い種別が符号で出ること。
+- E2E：案件を作った記録が「プロジェクト作成」と表示され、その種別で絞り込めることを確かめる（53.1、53.2）。53.3・53.4 は画面の操作で起こせないため E2E の対象外に登録し、単体で確かめる。

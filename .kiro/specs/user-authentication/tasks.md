@@ -2562,3 +2562,21 @@ _起票元: `/kiro-validate-impl user-authentication`（2026-09-28、HEAD `a4768
 - 単体は 342 ファイル・9,491 件が成功した。結合は 180 ファイル・2,753 件を流し、1 件だけが失敗した。`connector-upload-routes.integration.test.ts` が経路の記録の確認にアップロード先の識別子を含む URL を使っていたためで、要件52.4 に合わせて伏せた経路の確認へ改めた（当該ファイル 27 件は成功）。
 - 付帯する項目の伏せ処理は、`toJSON` を持つ値（Decimal・URL など）を JSON の出力の形にしてから伏せる。
 - `app.ts`・`jwks.routes.ts`・`RedisRateLimitStore.ts` の `console` を logger に置き換え、対応する単体試験の監視の対象を改めた。
+
+## タスク83: 監査ログの種別の表示名（要件53、2026-12-27 の利用者の指示）
+
+- [x] 83.1 全種別の定義と表示名を一つにまとめる
+  - `frontend/src/types/audit-log.types.ts` の型に無い 48 個を足し、`frontend/src/utils/audit-log-actions.ts` に分類ごとの並びと全種別の表示名（design「Requirements 53」の表）を置く。`AuditLogViewer.tsx` は共通の定義を読み、今の表示名は変えない
+  - 単体試験で、backend の型の定義と種別の集合が同じこと、表示名が日本語で重ならないことを確かめる
+  - _Requirements: 53.1, 53.3_
+- [x] 83.2 監査ログ画面の表示と絞り込みを共通の定義から作る
+  - `frontend/src/pages/AuditLogs.tsx` が全種別を表示名で出し、絞り込みは分類ごとの見出しで全種別を 1 回ずつ選べる。定義の無い種別は符号を出す
+  - 単体試験で確かめ、Storybook とアクセシビリティの既存の確認が通る
+  - _Requirements: 53.1, 53.2, 53.4_
+  - _Depends: 83.1_
+- [x] 83.3 総合の確認
+  - E2E で、案件を作った記録が「プロジェクト作成」と表示され、その種別で絞り込めることを確かめる
+  - 53.3・53.4 を `e2e/requirement-exclusions.json` に代わりの確かめ方とともに登録する
+  - frontend の単体試験、型・lint、要件カバレッジ、設計の検査が通る
+  - _Requirements: 53.1, 53.2, 53.3, 53.4_
+  - _Depends: 83.2_

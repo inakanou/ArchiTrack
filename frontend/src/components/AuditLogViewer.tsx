@@ -10,14 +10,7 @@
 import React, { useState } from 'react';
 import type { AuditLog, AuditLogFilter, AuditLogAction } from '../types/audit-log.types';
 import {
-  CLAUDE_VISION_AUDIT_ACTION_LABELS,
-  CONNECTOR_AUDIT_ACTION_LABELS,
-  EXTERNAL_APP_AUDIT_ACTION_LABELS,
-  INVITATION_AUDIT_ACTION_LABELS,
-  PROJECT_PURGE_AUDIT_ACTION_LABELS,
-  SECURITY_REMEDIATION_AUDIT_ACTION_LABELS,
-  TWO_FACTOR_BACKUP_CODE_AUDIT_ACTION_LABELS,
-  USER_DELETION_AUDIT_ACTION_LABELS,
+  AUDIT_ACTION_LABELS,
   getAuditLogActorLabel,
   getAuditLogTargetLabel,
 } from '../utils/audit-log-actions';
@@ -52,29 +45,10 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ logs, loading, error, o
   // アクション種別のローカライズ
   const getActionText = (action: AuditLogAction): string => {
     const actionTexts: Record<AuditLogAction, string> = {
-      ROLE_CREATED: 'ロール作成',
-      ROLE_UPDATED: 'ロール更新',
-      ROLE_DELETED: 'ロール削除',
-      PERMISSION_ASSIGNED: '権限割り当て',
+      ...AUDIT_ACTION_LABELS,
+      // この部品だけの表記（監査ログ画面は「削除」）
       PERMISSION_REVOKED: '権限取り消し',
-      USER_ROLE_ASSIGNED: 'ユーザーロール割り当て',
       USER_ROLE_REVOKED: 'ユーザーロール取り消し',
-      PERMISSION_CHECK_FAILED: '権限チェック失敗',
-      LOGIN_SUCCESS: 'ログイン成功',
-      LOGIN_FAILED: 'ログイン失敗',
-      LOGOUT: 'ログアウト',
-      PASSWORD_CHANGED: 'パスワード変更',
-      TWO_FACTOR_SETUP_STARTED: '2FA設定開始',
-      TWO_FACTOR_ENABLED: '2FA有効化',
-      TWO_FACTOR_DISABLED: '2FA無効化',
-      ...INVITATION_AUDIT_ACTION_LABELS,
-      ...USER_DELETION_AUDIT_ACTION_LABELS,
-      ...SECURITY_REMEDIATION_AUDIT_ACTION_LABELS,
-      ...TWO_FACTOR_BACKUP_CODE_AUDIT_ACTION_LABELS,
-      ...CLAUDE_VISION_AUDIT_ACTION_LABELS,
-      ...PROJECT_PURGE_AUDIT_ACTION_LABELS,
-      ...EXTERNAL_APP_AUDIT_ACTION_LABELS,
-      ...CONNECTOR_AUDIT_ACTION_LABELS,
     };
     return actionTexts[action] || action;
   };

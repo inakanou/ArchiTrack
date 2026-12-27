@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AuditLogViewer from '../../components/AuditLogViewer';
 import { apiClient } from '../../api/client';
 import { AuditLogs } from '../../pages/AuditLogs';
-import type { AuditLog, AuditLogAction } from '../../types/audit-log.types';
+import type { AuditLog } from '../../types/audit-log.types';
 import {
   CONNECTOR_AUDIT_ACTIONS,
   CONNECTOR_AUDIT_ACTION_LABELS,
@@ -198,8 +198,7 @@ describe('Claude 経由の記録の外部アプリの名称（要件3.7）', () 
     },
     {
       id: 'received-quotation',
-      // 受領見積書の種別は画面の種別の一覧に無いが、backend は記録して一覧に返す
-      action: 'RECEIVED_QUOTATION_CREATED' as AuditLogAction,
+      action: 'RECEIVED_QUOTATION_CREATED',
       targetType: 'ReceivedQuotation',
       targetId: 'rq-1',
       metadata: { source: 'claude_connector', externalClientId: 'claude-connector', ...named },
@@ -255,7 +254,7 @@ describe('Claude 経由の記録の外部アプリの名称（要件3.7）', () 
 
   const rowLabels = {
     export: 'データ出力',
-    'received-quotation': 'RECEIVED_QUOTATION_CREATED',
+    'received-quotation': '受領見積書の登録',
     connection: '外部アプリの接続の同意',
     'permission-denied': '権限チェック失敗',
     'scope-denied': '案件範囲外のアクセス',
