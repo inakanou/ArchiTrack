@@ -2,7 +2,7 @@
   "$schema": "./requirement-exclusions.schema.json",
   "description": "E2Eテスト対象外の受入基準とその代替検証方法を定義。除外は被覆率の分母から条文を外す宣言であるため、実装が無く実装するかどうかも未決の条文は登録しない——確かめる対象が存在しない条文を分母から外すと「E2E対象外」という偽の宣言になる。未被覆のまま列挙されることが未実装・未決の正直な表現である（タスク115.258 の決着とタスク115.314 の判断。判断の全文は .kiro/specs/site-survey/design.md にある）",
   "version": "1.0.0",
-  "lastUpdated": "2026-12-25",
+  "lastUpdated": "2026-12-27",
   "exclusions": [
     {
       "id": "REQ-23.3",
@@ -2295,6 +2295,32 @@
         "tool": "Vitest",
         "description": "backend/src/__tests__/unit/utils/log-credential-redaction.test.ts（@requirement user-authentication/REQ-52.8）が、上限を超える文が全体の伏せ字になることと、敵対的な入力が時間内に終わることを主張する"
       }
+    },
+    {
+      "id": "user-authentication/REQ-53.3",
+      "requirement": "user-authentication/REQ-53: 監査ログの種別の表示名",
+      "title": "表示名を重ねない",
+      "criterionText": "THE Frontend Serviceは異なる種別に同じ表示名を付けてはならない",
+      "reason": "定義全体の性質で、画面の操作では起こせないためE2E範囲外",
+      "category": "data-integrity",
+      "alternativeVerification": {
+        "method": "unit-test",
+        "tool": "Vitest",
+        "description": "frontend/src/__tests__/utils/audit-log-actions.test.ts（@requirement user-authentication/REQ-53.3）が、全種別の表示名が日本語を含み重ならないことを主張する"
+      }
+    },
+    {
+      "id": "user-authentication/REQ-53.4",
+      "requirement": "user-authentication/REQ-53: 監査ログの種別の表示名",
+      "title": "定義に無い種別は符号を表示",
+      "criterionText": "IF 表示名の定義に無い種別の記録を表示する THEN Frontend Serviceは種別の符号をそのまま表示しなければならない",
+      "reason": "backend が定義に無い種別を記録する経路が無く、画面の操作で起こせないためE2E範囲外",
+      "category": "data-integrity",
+      "alternativeVerification": {
+        "method": "unit-test",
+        "tool": "Vitest",
+        "description": "frontend/src/__tests__/pages/AuditLogs.test.tsx（@requirement user-authentication/REQ-53.4）が、定義に無い種別の記録が符号で表示されることを主張する"
+      }
     }
   ],
   "categories": {
@@ -2324,9 +2350,9 @@
     }
   },
   "summary": {
-    "totalExclusions": 170,
+    "totalExclusions": 172,
     "byCategory": {
-      "data-integrity": 24,
+      "data-integrity": 26,
       "fault-tolerance": 8,
       "infrastructure": 56,
       "integration-test": 48,

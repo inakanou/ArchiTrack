@@ -8,6 +8,8 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuditLogs } from '../../pages/AuditLogs';
+import { apiClient } from '../../api/client';
+import { AUDIT_ACTION_GROUPS } from '../../utils/audit-log-actions';
 import type { AuditLog, AuditLogAction } from '../../types/audit-log.types';
 
 // API clientをモック
@@ -1257,5 +1259,52 @@ describe('AuditLogs Component', () => {
       expect(within(table).getByText('user-filtered')).toBeInTheDocument();
       expect(screen.queryByText('読み込み中...')).not.toBeInTheDocument();
     });
+  });
+});
+
+/**
+ * 全種別の表示名と絞り込み（user-authentication タスク83.2）
+ *
+ * @requirement user-authentication/REQ-53.1
+ * @requirement user-authentication/REQ-53.2
+ * @requirement user-authentication/REQ-53.4
+ */
+describe('AuditLogs の全種別の表示名', () => {
+  const logOf = (id: string, action: string): AuditLog => ({
+    id,
+    actorId: 'user-1',
+    actorEmail: 'admin@example.com',
+    action: action as AuditLogAction,
+    targetType: 'project',
+    targetId: id,
+    createdAt: '2026-12-27T00:00:00Z',
+  });
+
+  beforeEach(() => {
+    vi.mocked(apiClient.get).mockResolvedValue([
+      logOf('a', 'PROJECT_CREATED'),
+      logOf('b', 'UNDEFINED_ACTION'),
+    ]);
+  });
+
+  it('一覧は表示名を出し、定義に無い種別は符号を出す', async () => {
+    render(<AuditLogs />);
+
+    const table = await screen.findByRole('table');
+    expect(within(table).getByText('プロジェクト作成')).toBeInTheDocument();
+    expect(within(table).getByText('UNDEFINED_ACTION')).toBeInTheDocument();
+  });
+
+  it('絞り込みは分類の見出しの下で全種別を選べる', async () => {
+    render(<AuditLogs />);
+
+    const filter = await screen.findByLabelText('イベント種別');
+    const values = within(filter)
+      .getAllByRole('option')
+      .map((option) => (option as HTMLOptionElement).value);
+    expect(values).toEqual(['', ...AUDIT_ACTION_GROUPS.flatMap((group) => [...group.actions])]);
+    for (const group of AUDIT_ACTION_GROUPS) {
+      expect(within(filter).getByRole('group', { name: group.label })).toBeInTheDocument();
+    }
   });
 });

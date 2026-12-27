@@ -5,6 +5,7 @@ import { createTestUser } from '../../fixtures/auth.fixtures';
 import { API_BASE_URL } from '../../config';
 import { loginViaApi } from '../../helpers/auth-api';
 import { loginAsUser } from '../../helpers/auth-actions';
+import { createTestProject } from '../../helpers/quantity-table-preconditions';
 
 /**
  * 監査ログとコンプライアンスのE2Eテスト
@@ -326,6 +327,29 @@ test.describe('監査ログとコンプライアンス', () => {
     expect(roleCreated).toBeDefined();
     expect(typeof roleCreated?.id).toBe('string');
     await expect(page.getByText('エクスポートが完了しました')).toBeVisible();
+  });
+
+  /**
+   * 要件53.1・53.2: 業務の操作の記録を日本語の種別で表示し、その種別で絞り込める
+   * @requirement user-authentication/REQ-53.1
+   * @requirement user-authentication/REQ-53.2
+   */
+  test('案件を作った記録が表示名で出て、その種別で絞り込める', async ({ page }) => {
+    // 担当者の候補は管理者を除く利用者なので、一般の利用者を用意する
+    await createTestUser('REGULAR_USER');
+    await loginAsUser(page, 'ADMIN_USER');
+    const projectId = await createTestProject(page, 'audit-label');
+
+    await page.goto('/admin/audit-logs');
+    const rows = page.getByRole('table').locator('tbody tr');
+    await expect(rows.filter({ hasText: 'プロジェクト作成' })).toHaveCount(1);
+    await expect(page.getByRole('table')).not.toContainText('PROJECT_CREATED');
+
+    await page.getByLabel('イベント種別').selectOption({ label: 'プロジェクト作成' });
+
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('プロジェクト作成');
+    await expect(rows).toContainText(projectId);
   });
 
   /**

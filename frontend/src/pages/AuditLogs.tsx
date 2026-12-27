@@ -8,22 +8,8 @@ import { useState, useEffect } from 'react';
 import { apiClient } from '../api/client';
 import type { AuditLog, AuditLogAction } from '../types/audit-log.types';
 import {
-  CLAUDE_VISION_AUDIT_ACTIONS,
-  CLAUDE_VISION_AUDIT_ACTION_LABELS,
-  CONNECTOR_AUDIT_ACTIONS,
-  CONNECTOR_AUDIT_ACTION_LABELS,
-  EXTERNAL_APP_AUDIT_ACTIONS,
-  EXTERNAL_APP_AUDIT_ACTION_LABELS,
-  INVITATION_AUDIT_ACTIONS,
-  INVITATION_AUDIT_ACTION_LABELS,
-  PROJECT_PURGE_AUDIT_ACTIONS,
-  PROJECT_PURGE_AUDIT_ACTION_LABELS,
-  SECURITY_REMEDIATION_AUDIT_ACTIONS,
-  SECURITY_REMEDIATION_AUDIT_ACTION_LABELS,
-  TWO_FACTOR_BACKUP_CODE_AUDIT_ACTIONS,
-  TWO_FACTOR_BACKUP_CODE_AUDIT_ACTION_LABELS,
-  USER_DELETION_AUDIT_ACTIONS,
-  USER_DELETION_AUDIT_ACTION_LABELS,
+  AUDIT_ACTION_GROUPS,
+  AUDIT_ACTION_LABELS,
   getAuditLogActorLabel,
   getAuditLogDetailItems,
   getAuditLogTargetLabel,
@@ -143,32 +129,7 @@ export function AuditLogs() {
    * アクション種別の日本語表示
    */
   const getActionLabel = (action: AuditLogAction): string => {
-    const labels: Record<AuditLogAction, string> = {
-      ROLE_CREATED: 'ロール作成',
-      ROLE_UPDATED: 'ロール更新',
-      ROLE_DELETED: 'ロール削除',
-      PERMISSION_ASSIGNED: '権限割り当て',
-      PERMISSION_REVOKED: '権限削除',
-      USER_ROLE_ASSIGNED: 'ユーザーロール割り当て',
-      USER_ROLE_REVOKED: 'ユーザーロール削除',
-      PERMISSION_CHECK_FAILED: '権限チェック失敗',
-      LOGIN_SUCCESS: 'ログイン成功',
-      LOGIN_FAILED: 'ログイン失敗',
-      LOGOUT: 'ログアウト',
-      PASSWORD_CHANGED: 'パスワード変更',
-      TWO_FACTOR_SETUP_STARTED: '2FA設定開始',
-      TWO_FACTOR_ENABLED: '2FA有効化',
-      TWO_FACTOR_DISABLED: '2FA無効化',
-      ...INVITATION_AUDIT_ACTION_LABELS,
-      ...USER_DELETION_AUDIT_ACTION_LABELS,
-      ...SECURITY_REMEDIATION_AUDIT_ACTION_LABELS,
-      ...TWO_FACTOR_BACKUP_CODE_AUDIT_ACTION_LABELS,
-      ...CLAUDE_VISION_AUDIT_ACTION_LABELS,
-      ...PROJECT_PURGE_AUDIT_ACTION_LABELS,
-      ...EXTERNAL_APP_AUDIT_ACTION_LABELS,
-      ...CONNECTOR_AUDIT_ACTION_LABELS,
-    };
-    return labels[action] || action;
+    return AUDIT_ACTION_LABELS[action] || action;
   };
 
   return (
@@ -251,57 +212,14 @@ export function AuditLogs() {
             }}
           >
             <option value="">全て</option>
-            <option value="TWO_FACTOR_SETUP_STARTED">2FA設定開始</option>
-            <option value="TWO_FACTOR_ENABLED">2FA有効化</option>
-            <option value="TWO_FACTOR_DISABLED">2FA無効化</option>
-            <option value="ROLE_CREATED">ロール作成</option>
-            <option value="ROLE_UPDATED">ロール更新</option>
-            <option value="ROLE_DELETED">ロール削除</option>
-            <option value="USER_ROLE_ASSIGNED">ユーザーロール割り当て</option>
-            <option value="USER_ROLE_REVOKED">ユーザーロール削除</option>
-            <option value="LOGIN_SUCCESS">ログイン成功</option>
-            <option value="LOGIN_FAILED">ログイン失敗</option>
-            <option value="LOGOUT">ログアウト</option>
-            <option value="PASSWORD_CHANGED">パスワード変更</option>
-            {INVITATION_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {INVITATION_AUDIT_ACTION_LABELS[action]}
-              </option>
-            ))}
-            {USER_DELETION_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {USER_DELETION_AUDIT_ACTION_LABELS[action]}
-              </option>
-            ))}
-            {SECURITY_REMEDIATION_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {SECURITY_REMEDIATION_AUDIT_ACTION_LABELS[action]}
-              </option>
-            ))}
-            {TWO_FACTOR_BACKUP_CODE_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {TWO_FACTOR_BACKUP_CODE_AUDIT_ACTION_LABELS[action]}
-              </option>
-            ))}
-            {CLAUDE_VISION_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {CLAUDE_VISION_AUDIT_ACTION_LABELS[action]}
-              </option>
-            ))}
-            {PROJECT_PURGE_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {PROJECT_PURGE_AUDIT_ACTION_LABELS[action]}
-              </option>
-            ))}
-            {EXTERNAL_APP_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {EXTERNAL_APP_AUDIT_ACTION_LABELS[action]}
-              </option>
-            ))}
-            {CONNECTOR_AUDIT_ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {CONNECTOR_AUDIT_ACTION_LABELS[action]}
-              </option>
+            {AUDIT_ACTION_GROUPS.map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.actions.map((action) => (
+                  <option key={action} value={action}>
+                    {AUDIT_ACTION_LABELS[action]}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </div>
