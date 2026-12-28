@@ -7212,6 +7212,8 @@ mailDisabledReason: {
 | 14.7 | 受領見積書の作成・更新・論理削除が確定したら監査ログを 1 件記録し、確定しなかったら残さない | ReceivedQuotationService の create・update・delete, AuditLogService の createLog, 受領見積書の経路と案件の配下の一覧の経路の組み立て | `POST /api/estimate-requests/:id/quotations`, `PUT /api/quotations/:quotationId`, `DELETE /api/quotations/:quotationId`（見積依頼の配下の同じ経路を含む） | - |
 | 14.8 | 確定しなかった作成と差し替えで送ったファイルを残さない（差し替え前のファイルは残す） | ReceivedQuotationService の create・update（送った格納先を覚え、確定しなかったときに取り除く補償の処理。下の「既存の不具合の是正（2026-11-27、タスク127.1、Requirement 14.8）」） | `POST /api/estimate-requests/:id/quotations`, `PUT /api/quotations/:quotationId` | - |
 | 14.9 | 論理削除された見積依頼の配下の受領見積書の詳細は、論理削除された受領見積書と同じ 404 | ReceivedQuotationService の findById（見積依頼の削除日時を同じ問い合わせで読む。下の「既存の不具合の是正（2026-12-01、タスク128.2、Requirement 14.9）」） | `GET /api/quotations/:quotationId` | - |
+| 14.10 | 論理削除された見積依頼の配下の受領見積書の更新・論理削除・プレビューは 404 で、変更も署名付き URL の発行もしない | ReceivedQuotationService の update・delete・getFilePreviewUrl（下の「削除した見積依頼の配下の経路の是正（2026-12-28）」） | `PUT`・`DELETE /api/quotations/:quotationId`、`GET /api/quotations/:quotationId/preview` | — |
+| 14.11 | 論理削除された見積依頼の受領見積書の一覧は、存在しない見積依頼と同じ 404 | ReceivedQuotationService の findByEstimateRequestId、受領見積書の経路（同上） | `GET /api/estimate-requests/:id/quotations` | — |
 
 ### Error Handling
 
@@ -8232,3 +8234,11 @@ flowchart TD
 **既存の不具合の是正（2026-12-01、タスク128.1、Requirement 14.8）**: 2026-11-27 の是正は、ストレージへの送信の戻り値を待ってから送った格納先を覚えていた。ストレージが書き込みの後に失敗を返すと（ローカルのストレージのメタデータの書き込みの失敗や、R2 の応答の喪失）、格納先を覚えないまま巻き戻り、書いたファイルが残っていた。是正: 格納先を決めた時点で、送信の前に覚える。書き込みの前に失敗したときの取り除きは、在らない格納先の取り除きとなり、ローカルのストレージ・R2 のどちらも誤りにしない
 
 **既存の不具合の是正（2026-12-01、タスク128.2、Requirement 14.9）**: 受領見積書の詳細（`findById`）は受領見積書そのものの論理削除だけを見ており、論理削除された見積依頼の配下の受領見積書を返していた（一覧・二重登録の判定・claude-connector の読み取りは見積依頼の論理削除を見る）。是正: 詳細の読み出しで見積依頼の `deletedAt` だけを同じ問い合わせで取り、論理削除されていれば不在（null）とする。経路は不在を従来どおり 404（符号 `RECEIVED_QUOTATION_NOT_FOUND`）にするので、論理削除された受領見積書と同じ応答になる。見積依頼の無い受領見積書は見積依頼を持たないので返す。更新・論理削除・プレビューの経路は変えていない（利用者の判断の範囲の外。タスク128 の記録）。閲覧範囲の検査（Requirement 42）は論理削除された見積依頼からも案件を引くので、範囲外の利用者の応答と記録は変わらない
+
+**削除した見積依頼の配下の経路の是正（2026-12-28、Requirement 14.10・14.11）**: 14.9 の是正は詳細の取得だけで、更新・論理削除・プレビュー・見積依頼ごとの一覧は見積依頼の論理削除を見ていなかった。
+
+- 更新・論理削除・プレビュー: 受領見積書の読み出しで見積依頼の削除日時を同じ問い合わせで取り、論理削除されていれば `ReceivedQuotationNotFoundError` とする（論理削除された受領見積書と同じ応答になる）。更新と論理削除はトランザクションの中で、楽観的排他制御の比較より前に判定する（削除済みに 409 を返さない）。見積依頼の無い受領見積書は従来どおり扱う
+- 一覧: `findByEstimateRequestId` は、見積依頼が無いか論理削除されていれば `EstimateRequestNotFoundError` とし、経路は汎用の `NotFoundError` に変える。存在しない見積依頼は範囲の判定部品が汎用の 404 で返すため、応答をそれにそろえる
+- 範囲の判定部品は変えない。範囲外の案件への要求は、削除済みでも先に 404 と記録になる（Requirement 42）
+- 採らなかった案: 範囲の判定部品で削除済みを不在にする——判定部品は受領見積書の外の経路（見積依頼の詳細など）も使い、範囲外の記録（42.12）も落ちる
+

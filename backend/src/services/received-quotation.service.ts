@@ -442,6 +442,13 @@ export interface SaveResult {
  */
 type PrismaTransactionClient = Prisma.TransactionClient;
 
+/** 論理削除された見積依頼の配下か（14.10。見積依頼の無い受領見積書は false） */
+function isUnderDeletedEstimateRequest(quotation: {
+  estimateRequest?: { deletedAt: Date | null } | null;
+}): boolean {
+  return (quotation.estimateRequest?.deletedAt ?? null) !== null;
+}
+
 /**
  * 受領見積書サービス（改訂版: Task 21.1 明細行管理追加）
  *
@@ -1117,6 +1124,15 @@ export class ReceivedQuotationService {
    * @returns 受領見積書一覧
    */
   async findByEstimateRequestId(estimateRequestId: string): Promise<ReceivedQuotationInfo[]> {
+    // 無い見積依頼と削除した見積依頼は不在とする（14.11）
+    const estimateRequest = await this.prisma.estimateRequest.findUnique({
+      where: { id: estimateRequestId },
+      select: { deletedAt: true },
+    });
+    if (!estimateRequest || estimateRequest.deletedAt !== null) {
+      throw new EstimateRequestNotFoundError(estimateRequestId);
+    }
+
     const quotations = await this.prisma.receivedQuotation.findMany({
       where: {
         estimateRequestId,
@@ -1278,10 +1294,17 @@ export class ReceivedQuotationService {
         // 1. 受領見積書の存在確認
         const quotation = await tx.receivedQuotation.findUnique({
           where: { id },
+          include: { estimateRequest: { select: { deletedAt: true } } },
         });
 
         // 案件の無い受領見積書は不在として扱う（43.14。タスク113.1）
-        if (!quotation || quotation.deletedAt !== null || quotation.projectId === null) {
+        // 削除した見積依頼の配下も不在とする（14.10）
+        if (
+          !quotation ||
+          quotation.deletedAt !== null ||
+          quotation.projectId === null ||
+          isUnderDeletedEstimateRequest(quotation)
+        ) {
           throw new ReceivedQuotationNotFoundError(id);
         }
         const owner = {
@@ -1485,9 +1508,11 @@ export class ReceivedQuotationService {
       // 1. 受領見積書の存在確認
       const quotation = await tx.receivedQuotation.findUnique({
         where: { id },
+        include: { estimateRequest: { select: { deletedAt: true } } },
       });
 
-      if (!quotation || quotation.deletedAt !== null) {
+      // 削除した見積依頼の配下も不在とする（14.10）
+      if (!quotation || quotation.deletedAt !== null || isUnderDeletedEstimateRequest(quotation)) {
         throw new ReceivedQuotationNotFoundError(id);
       }
 
@@ -1554,9 +1579,16 @@ export class ReceivedQuotationService {
   async getFilePreviewUrl(id: string, viewerId: string): Promise<string> {
     const quotation = await this.prisma.receivedQuotation.findUnique({
       where: { id },
+      include: { estimateRequest: { select: { deletedAt: true } } },
     });
 
-    if (!quotation || quotation.deletedAt !== null || quotation.projectId === null) {
+    // 削除した見積依頼の配下も不在とする（14.10）
+    if (
+      !quotation ||
+      quotation.deletedAt !== null ||
+      quotation.projectId === null ||
+      isUnderDeletedEstimateRequest(quotation)
+    ) {
       throw new ReceivedQuotationNotFoundError(id);
     }
 

@@ -1019,6 +1019,75 @@ test.describe('見積依頼・受領見積書・ステータスの案件の閲�
   });
 
   /**
+   * 論理削除した見積依頼の配下は、関係者にも更新・論理削除・プレビューが論理削除された受領見積書と同じ
+   * 404 になり（14.10）、見積依頼ごとの一覧が存在しない見積依頼と同じ 404 になる（14.11）
+   *
+   * @requirement estimate-request/REQ-14.10
+   * @requirement estimate-request/REQ-14.11
+   */
+  test('見積依頼を削除すると、配下の受領見積書の更新・削除・プレビューと一覧は 404 になり、データは変わらない', async ({
+    request,
+  }) => {
+    const owner = await createSessionUser('REGULAR_USER');
+    const partnerId = await createTradingPartner();
+    const target = await createFixture(
+      'deleted-parent',
+      { salesPersonId: owner.id, createdById: owner.id },
+      partnerId
+    );
+    const headers = await bearerFor(request, owner);
+    const quotationUrl = `${API_BASE_URL}/api/quotations/${target.quotationId}`;
+    const listUrl = `${API_BASE_URL}/api/estimate-requests/${target.estimateRequestId}/quotations`;
+    const prisma = getPrismaClient();
+    const readRow = () =>
+      prisma.receivedQuotation.findUniqueOrThrow({ where: { id: target.quotationId } });
+
+    // 対照: 削除の前はプレビューと一覧が返る
+    expect((await request.get(`${quotationUrl}/preview`, { headers })).status()).toBe(200);
+    expect((await request.get(listUrl, { headers })).status()).toBe(200);
+
+    await prisma.estimateRequest.update({
+      where: { id: target.estimateRequestId },
+      data: { deletedAt: new Date() },
+    });
+    const before = await readRow();
+    const updatedAt = before.updatedAt.toISOString();
+
+    for (const [label, response] of [
+      [
+        '更新',
+        await request.put(quotationUrl, {
+          headers,
+          multipart: { expectedUpdatedAt: updatedAt, name: '削除の後の変更' },
+        }),
+      ],
+      [
+        '削除',
+        await request.delete(`${quotationUrl}?updatedAt=${encodeURIComponent(updatedAt)}`, {
+          headers,
+        }),
+      ],
+      ['プレビュー', await request.get(`${quotationUrl}/preview`, { headers })],
+    ] as const) {
+      expect(response.status(), label).toBe(404);
+      const body = (await response.json()) as Record<string, unknown>;
+      expect(body.code, label).toBe('RECEIVED_QUOTATION_NOT_FOUND');
+      expect(body.url, label).toBeUndefined();
+    }
+    expect(await readRow()).toEqual(before);
+
+    const missing = await request.get(
+      `${API_BASE_URL}/api/estimate-requests/${MISSING_ID}/quotations`,
+      { headers }
+    );
+    const deleted = await request.get(listUrl, { headers });
+    expect(deleted.status()).toBe(404);
+    expect(withoutInstance((await deleted.json()) as Record<string, unknown>)).toEqual(
+      withoutInstance((await missing.json()) as Record<string, unknown>)
+    );
+  });
+
+  /**
    * 開いた後に見積依頼（と受領見積書）が論理削除されると、詳細・編集の画面の操作の要求は不在と同じ 404 を
    * 受ける。画面は見つからない旨のメッセージを表示し、操作の失敗を告げる文言や応答の英語の文言を出さず、
    * 握りつぶしていた操作（内訳書を本文に含める設定の変更・受領見積書の削除）も表示する

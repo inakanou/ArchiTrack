@@ -618,6 +618,104 @@ describe('見積依頼・受領見積書・ステータスの API の閲覧範�
       });
       expect(underDeleted.body).not.toHaveProperty('lineItems');
     });
+
+    /**
+     * 論理削除された見積依頼の配下の受領見積書は、更新・論理削除・プレビューを論理削除された受領見積書と
+     * 同じ 404 にし（14.10）、見積依頼ごとの一覧は存在しない見積依頼と同じ 404 にする（14.11）。
+     * 削除の前は同じ要求が通ることも確かめる
+     *
+     * @requirement estimate-request/REQ-14.10
+     * @requirement estimate-request/REQ-14.11
+     */
+    it('論理削除された見積依頼の配下は、更新・論理削除・プレビュー・一覧を 404 にし、データを変えない', async () => {
+      const parentId = await createEstimateRequest(
+        target.projectId,
+        target.itemizedStatementId,
+        `${MARK}-deleted-parent-write`
+      );
+      const child = await prisma.receivedQuotation.create({
+        data: {
+          estimateRequestId: parentId,
+          projectId: target.projectId,
+          vendorName: `${MARK}-deleted-parent-write-vendor`,
+          name: `${MARK}-deleted-parent-write-quotation`,
+          submittedAt: new Date('2026-12-01'),
+          filePath: `quotations/${parentId}/child.pdf`,
+          fileName: 'child.pdf',
+          fileMimeType: 'application/pdf',
+          fileSize: 1024,
+        },
+        select: { id: true },
+      });
+      const list = `/api/estimate-requests/${parentId}/quotations`;
+
+      const updated = await request(app)
+        .put(`/api/quotations/${child.id}`)
+        .set(...auth(sales))
+        .field('expectedUpdatedAt', (await rowOf(child.id)).updatedAt.toISOString())
+        .field('name', `${MARK}-renamed`)
+        .expect(200);
+      expect(updated.body.name).toBe(`${MARK}-renamed`);
+      await request(app)
+        .get(`/api/quotations/${child.id}/preview`)
+        .set(...auth(sales))
+        .expect(200);
+      const listed = await request(app)
+        .get(list)
+        .set(...auth(sales))
+        .expect(200);
+      expect(listed.body).toHaveLength(1);
+
+      await prisma.estimateRequest.update({
+        where: { id: parentId },
+        data: { deletedAt: new Date() },
+      });
+      const before = await rowOf(child.id);
+      const auditBefore = await prisma.auditLog.count({ where: { targetId: child.id } });
+      const stamp = before.updatedAt.toISOString();
+
+      const responses = [
+        await request(app)
+          .put(`/api/quotations/${child.id}`)
+          .set(...auth(sales))
+          .field('expectedUpdatedAt', stamp)
+          .field('name', `${MARK}-after-delete`),
+        // 古い基準時刻でも競合（409）でなく不在とする
+        await request(app)
+          .put(`/api/quotations/${child.id}`)
+          .set(...auth(sales))
+          .field('expectedUpdatedAt', new Date(0).toISOString())
+          .field('name', `${MARK}-after-delete`),
+        await request(app)
+          .delete(`/api/quotations/${child.id}`)
+          .query({ updatedAt: stamp })
+          .set(...auth(sales)),
+        await request(app)
+          .get(`/api/quotations/${child.id}/preview`)
+          .set(...auth(sales)),
+      ];
+      for (const response of responses) {
+        expect(response.status).toBe(404);
+        expect(response.body.code).toBe('RECEIVED_QUOTATION_NOT_FOUND');
+        expect(response.body).not.toHaveProperty('url');
+      }
+      expect(await rowOf(child.id)).toEqual(before);
+      expect(await prisma.auditLog.count({ where: { targetId: child.id } })).toBe(auditBefore);
+
+      const missingList = await request(app)
+        .get(`/api/estimate-requests/${MISSING_ID}/quotations`)
+        .set(...auth(sales))
+        .expect(404);
+      const deletedList = await request(app)
+        .get(list)
+        .set(...auth(sales))
+        .expect(404);
+      expect(withoutInstance(deletedList.body)).toEqual(withoutInstance(missingList.body));
+
+      async function rowOf(id: string): Promise<{ updatedAt: Date; name: string }> {
+        return prisma.receivedQuotation.findUniqueOrThrow({ where: { id } });
+      }
+    });
   });
 
   describe('他の見積依頼での選択状態（42.6）', () => {
