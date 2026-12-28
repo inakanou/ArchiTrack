@@ -65,6 +65,7 @@ import {
   FileOrLineItemsRequiredError,
   DuplicateOriginalError,
 } from '../errors/receivedQuotationError.js';
+import { NotFoundError } from '../errors/apiError.js';
 import { EstimateRequestNotFoundError } from '../errors/estimateRequestError.js';
 
 // mergeParams: true を設定してネストされたルートから見積依頼の ID（親の経路の引数 `id`）を取得できるようにする。
@@ -425,7 +426,8 @@ router.get(
 
       res.json(quotations);
     } catch (error) {
-      next(error);
+      // 削除した見積依頼は、範囲の判定部品が返す不在の応答にそろえる（14.11）
+      next(error instanceof EstimateRequestNotFoundError ? new NotFoundError() : error);
     }
   }
 );

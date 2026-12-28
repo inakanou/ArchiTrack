@@ -127,6 +127,10 @@ describe('ReceivedQuotationService', () => {
 
   beforeEach(() => {
     mockPrisma = createMockPrisma();
+    // 一覧は見積依頼が生きていることを確かめる（14.11）。作成などの検査は各テストで置き換える
+    vi.mocked(mockPrisma.estimateRequest.findUnique).mockResolvedValue({
+      deletedAt: null,
+    } as never);
     mockStorageProvider = createMockStorageProvider();
     mockProjectScope = {
       canAccessProject: vi.fn<ProjectScopeService['canAccessProject']>().mockResolvedValue(true),
@@ -613,6 +617,74 @@ describe('ReceivedQuotationService', () => {
 
       // Assert
       expect(result).toBeNull();
+    });
+  });
+
+  describe('論理削除された見積依頼の配下の更新・削除・プレビュー・一覧（Requirements 14.10, 14.11）', () => {
+    const deletedAt = new Date('2026-12-27T00:00:00Z');
+    const underDeleted = {
+      id: 'rq-001',
+      estimateRequestId: 'er-001',
+      projectId: 'project-001',
+      filePath: 'quotations/er-001/rq-001/a.pdf',
+      fileName: 'a.pdf',
+      updatedAt: new Date('2026-01-23T00:00:00Z'),
+      deletedAt: null,
+      estimateRequest: { deletedAt },
+    };
+
+    function transactionWith(update: ReturnType<typeof vi.fn>): void {
+      vi.mocked(mockPrisma.$transaction).mockImplementation((async (
+        fn: (tx: unknown) => Promise<unknown>
+      ) =>
+        fn({
+          receivedQuotation: {
+            findUnique: vi.fn().mockResolvedValue(underDeleted),
+            update,
+          },
+        })) as never);
+    }
+
+    it('update は不在とし、書き込まない（古い基準時刻でも競合にしない）', async () => {
+      const write = vi.fn();
+      transactionWith(write);
+
+      await expect(
+        service.update('rq-001', { name: '変更' }, new Date(0), 'user-001')
+      ).rejects.toBeInstanceOf(ReceivedQuotationNotFoundError);
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it('delete は不在とし、書き込まない', async () => {
+      const write = vi.fn();
+      transactionWith(write);
+
+      await expect(
+        service.delete('rq-001', underDeleted.updatedAt, 'user-001')
+      ).rejects.toBeInstanceOf(ReceivedQuotationNotFoundError);
+      expect(write).not.toHaveBeenCalled();
+      expect(mockStorageProvider.delete).not.toHaveBeenCalled();
+    });
+
+    it('getFilePreviewUrl は不在とし、署名付き URL を発行しない', async () => {
+      vi.mocked(mockPrisma.receivedQuotation.findUnique).mockResolvedValue(underDeleted as never);
+
+      await expect(service.getFilePreviewUrl('rq-001', 'user-001')).rejects.toBeInstanceOf(
+        ReceivedQuotationNotFoundError
+      );
+      expect(mockStorageProvider.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['論理削除された', { deletedAt }],
+      ['存在しない', null],
+    ])('findByEstimateRequestId は%s見積依頼を不在とする', async (_label, estimateRequest) => {
+      vi.mocked(mockPrisma.estimateRequest.findUnique).mockResolvedValue(estimateRequest as never);
+
+      await expect(service.findByEstimateRequestId('er-001')).rejects.toBeInstanceOf(
+        EstimateRequestNotFoundError
+      );
+      expect(mockPrisma.receivedQuotation.findMany).not.toHaveBeenCalled();
     });
   });
 
@@ -1537,6 +1609,7 @@ describe('ReceivedQuotationService', () => {
 
         expect(mockPrisma.receivedQuotation.findUnique).toHaveBeenCalledWith({
           where: { id: 'rq-ctx' },
+          include: { estimateRequest: { select: { deletedAt: true } } },
         });
         expect(mockProjectScope.canAccessProject).toHaveBeenCalledWith('user-001', 'project-ctx');
         expect(mockStorageProvider.getSignedUrl).toHaveBeenCalledWith(
