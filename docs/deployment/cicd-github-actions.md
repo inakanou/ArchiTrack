@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '26'
           cache: 'npm'
       - run: npm --prefix ${{ matrix.workspace }} ci
       - run: npm --prefix ${{ matrix.workspace }} run format:check

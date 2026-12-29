@@ -6,18 +6,18 @@ ArchiTrackの開発には以下のツールが必要です。
 
 ## 必須ツール
 
-### Node.js 22以上
+### Node.js 26以上
 フロントエンド・バックエンドの実行環境
 
 **インストール方法:**
 ```bash
 # nvm経由（推奨）
-nvm install 22
-nvm use 22
+nvm install 26
+nvm use 26
 
 # 確認
-node --version  # v22.x.x
-npm --version   # 10.x.x
+node --version  # v26.x.x
+npm --version   # 11.x.x
 ```
 
 ### Docker & Docker Compose

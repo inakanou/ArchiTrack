@@ -116,7 +116,7 @@ npm run dev:docker
 | 分類 | 技術 |
 |------|------|
 | **Frontend** | React 19 + Vite 8 + React Router 7 + TypeScript 6.0 + Tailwind CSS 4 |
-| **Backend** | Node.js 22 + Express 5 + Prisma 7 + Zod 4 |
+| **Backend** | Node.js 26 + Express 5 + Prisma 7 + Zod 4 |
 | **Database** | PostgreSQL 15 + Redis 7 |
 | **Authentication** | JWT (EdDSA) + Argon2 + TOTP |
 | **Reporting** | jsPDF 4 + SheetJS（PDF / Excel帳票生成） |
@@ -155,7 +155,7 @@ npm run dev:docker
 ## プロジェクト構成
 
 - **frontend/** - React 19 + Vite 8 + TypeScript 6.0 フロントエンド
-- **backend/** - Node.js 22 + Express 5 + Prisma 7 バックエンド
+- **backend/** - Node.js 26 + Express 5 + Prisma 7 バックエンド
 - **e2e/** - Playwright E2Eテスト
 - **docs/** - 包括的なドキュメント（対象読者ごとに整理）
 - **.kiro/** - Kiro-style Spec-Driven Development

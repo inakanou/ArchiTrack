@@ -101,7 +101,7 @@
 
 ## Backend
 
-### Node.js 22
+### Node.js 26
 
 **選定理由:**
 - LTS（Long Term Support）

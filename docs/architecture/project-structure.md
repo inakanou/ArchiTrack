@@ -69,7 +69,7 @@ frontend/
 
 ### `backend/` - バックエンドAPI
 
-Node.js 22 + Express 5によるRESTful APIサーバー。
+Node.js 26 + Express 5によるRESTful APIサーバー。
 
 ```
 backend/
@@ -100,7 +100,7 @@ backend/
 ```
 
 **主要技術:**
-- Node.js 22（ランタイム）
+- Node.js 26（ランタイム）
 - Express 5（Webフレームワーク）
 - Prisma 7（ORM、Driver Adapter Pattern）
 - PostgreSQL 15（データベース）

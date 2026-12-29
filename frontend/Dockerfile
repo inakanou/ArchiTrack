@@ -1,14 +1,15 @@
 # Build stage
-FROM node:22.23.4-alpine3.24@sha256:0e1754758c2df4cfa3e68d59e2e1b7374bb7fd9ea6328eaaacf15cc934af8202 AS build
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS build
 
 WORKDIR /app
 
 # Pin npm to the version declared in package.json's "packageManager" field via
-# corepack. The image bundles npm 10.9.7, but npm's optional-dependency resolution
+# corepack. The image bundles a different npm version, and npm's optional-dependency resolution
 # for `canvas` differs across npm versions, so a mismatched npm rejects the committed
 # package-lock.json as out of sync (EUSAGE). corepack guarantees the same npm that
 # generated the lockfile is used here, keeping `npm ci` deterministic.
-RUN corepack enable npm
+# Node 25+ no longer bundles corepack, so install a pinned version first.
+RUN npm install -g corepack@0.37.0 && corepack enable npm
 
 # Copy package files
 COPY package*.json ./
