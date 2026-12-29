@@ -113,7 +113,7 @@ flowchart TB
 - 定期処理（期限切れのトークンの消去、90 日の自動無効化、監査ログのアーカイブ等）とメール送信のキュー
 
 **技術スタック:**
-- Node.js 22
+- Node.js 26
 - Express 5
 - Prisma（ORM）
 - JWT（EdDSA、jose）

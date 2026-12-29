@@ -212,7 +212,7 @@ grep -rnE "outline: ?['\"]none['\"]" frontend/src --include=*.ts --include=*.tsx
 ### 技術スタック
 
 - **言語**: TypeScript 5.9.3
-- **ランタイム**: Node.js 22
+- **ランタイム**: Node.js 26
 - **開発ランタイム**: tsx 4.21.0（TypeScript実行環境）
 - **フレームワーク**: Express 5.3.0
 - **ORM**: Prisma 7.9.1 / @prisma/client 7.9.1（PostgreSQL用の型安全なデータアクセス、Driver Adapter Pattern）
@@ -785,9 +785,9 @@ docker-compose.ci.yml    # CI環境オーバーライド（nginx本番イメー�
 
 #### npm版固定パターン（ビルド決定性）
 
-全Dockerfile（backend/frontend、build/dev）は`corepack enable npm`で`package.json`の`packageManager`フィールドに宣言したnpmへ固定する：
+全Dockerfile（backend/frontend、build/dev）は版を固定した`corepack`を入れて（Node 25 以降は同梱されない）`corepack enable npm`で`package.json`の`packageManager`フィールドに宣言したnpmへ固定する：
 
-- **背景**: `node:22-alpine`同梱npm（10.9.7）はoptional依存（`canvas`等）の解決ロジックがnpm版で異なり、別版npmで生成した`package-lock.json`を不整合（EUSAGE）として拒否し`npm ci`が失敗する
+- **背景**: Nodeイメージ同梱のnpmはoptional依存（`canvas`等）の解決ロジックがnpm版で異なり、別版npmで生成した`package-lock.json`を不整合（EUSAGE）として拒否し`npm ci`が失敗する
 - **方針**: lockfileを生成したnpmと同一版をビルドでも使うことで`npm ci`を決定的にする（現在は`npm@11.6.2`を両プロジェクトで固定）
 - **適用範囲**: ローカルDocker / CI / Railwayデプロイ全てで同一挙動を保証
 
@@ -832,7 +832,7 @@ user: "${UID:-1000}:${GID:-1000}"
 
 ### 必須ツール
 
-- **Node.js 22以上**: バックエンド実行環境（engines: >=22.0.0）、フロントエンドはNode.js 20.19.0+または22.12.0+
+- **Node.js 26以上**: バックエンド・フロントエンドの実行環境（engines: >=26.0.0）
 - **Docker & Docker Compose**: コンテナ化開発環境（コンテナ環境では::（IPv4・IPv6 のデュアルスタック）でリスンして外部アクセスを許可）
 - **Git**: バージョン管理
 - **Claude Code**: AI支援開発環境

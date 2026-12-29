@@ -8,7 +8,10 @@
  * @requirement user-authentication/REQ-46.5
  */
 
-import { createHash, createPrivateKey, createPublicKey, type JsonWebKey } from 'crypto';
+import { createHash, createPrivateKey, createPublicKey, type webcrypto } from 'crypto';
+
+/** JWK（`kid` は Web Crypto の型に無いため足す） */
+type JsonWebKey = webcrypto.JsonWebKey & { kid?: string };
 import { z } from 'zod';
 
 const MIN_SECRET_LENGTH = 32;

@@ -1,10 +1,11 @@
-FROM node:22.23.4-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d
+FROM node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 
 WORKDIR /app
 
 # package.json の "packageManager" で指定した npm を corepack で固定し、
 # 同梱 npm との版差による package-lock.json 不整合（npm ci の EUSAGE）を防ぐ
-RUN corepack enable npm
+# Node 25 以降は corepack が同梱されないため、版を固定して入れる
+RUN npm install -g corepack@0.37.0 && corepack enable npm
 
 # ヘルスチェック用にcurlをインストール
 RUN apt-get update && \

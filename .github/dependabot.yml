@@ -30,6 +30,10 @@ updates:
     rebase-strategy: "auto"
     allow:
       - dependency-type: "all"
+    # Node の版は CI・Docker・engines・型定義をまとめて上げる（#1008）
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # Backend package.json
   - package-ecosystem: "npm"
@@ -61,6 +65,10 @@ updates:
     rebase-strategy: "auto"
     allow:
       - dependency-type: "all"
+    # Node の版は CI・Docker・engines・型定義をまとめて上げる（#1008）
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # Frontend package.json
   - package-ecosystem: "npm"
@@ -92,6 +100,10 @@ updates:
     rebase-strategy: "auto"
     allow:
       - dependency-type: "all"
+    # Node の版は CI・Docker・engines・型定義をまとめて上げる（#1008）
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
@@ -171,6 +183,10 @@ updates:
     pull-request-branch-name:
       separator: "/"
     rebase-strategy: "auto"
+    # Node の版は CI・Docker・engines・型定義をまとめて上げる（#1008）
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
 
   # Docker base images in frontend/Dockerfile*
   - package-ecosystem: "docker"
@@ -198,3 +214,7 @@ updates:
     pull-request-branch-name:
       separator: "/"
     rebase-strategy: "auto"
+    # Node の版は CI・Docker・engines・型定義をまとめて上げる（#1008）
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
