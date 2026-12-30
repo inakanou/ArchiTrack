@@ -790,6 +790,7 @@ docker-compose.ci.yml    # CI環境オーバーライド（nginx本番イメー�
 - **背景**: Nodeイメージ同梱のnpmはoptional依存（`canvas`等）の解決ロジックがnpm版で異なり、別版npmで生成した`package-lock.json`を不整合（EUSAGE）として拒否し`npm ci`が失敗する
 - **方針**: lockfileを生成したnpmと同一版をビルドでも使うことで`npm ci`を決定的にする（現在は`npm@11.6.2`を両プロジェクトで固定）
 - **適用範囲**: ローカルDocker / CI / Railwayデプロイ全てで同一挙動を保証
+- **実行段**: backendの本番イメージは`COREPACK_HOME`を共有の場所にして`corepack install`でnpmを含める。起動時にregistryから取得しない（既定の場所はrootのホームで、実行ユーザーの`node`から使えない）
 
 #### デバッグサポート
 
