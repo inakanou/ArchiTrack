@@ -5078,7 +5078,7 @@ graph TB
 | `frontend/src/utils/audit-log-actions.ts` | 監査ログの種別の表示名と実行者の表示 |
 | `frontend/src/utils/user-restriction.ts` | 利用者の状態による遷移の制限の判定 |
 | `frontend/src/utils/zod-csp-config.ts` | Zod の JIT を止め、CSP の下で eval の試行による違反を起こさない（44.4） |
-| `frontend/src/utils/url-query-redaction.ts` | 画面側の Sentry へ送る URL のクエリとフラグメントの伏せ字（backend の同名の規則の写し） |
+| `frontend/src/utils/url-query-redaction.ts` | 画面側の Sentry へ送る URL のクエリとフラグメントの伏せ字（backend の同名の規則の写し）。録画は URL の記録を伏せられないため、伏せ字の対象がある URL で開いたページでは始めない（`sentry.ts`） |
 | `frontend/nginx-security-headers.conf` | セキュリティヘッダーの取り込みファイル（テンプレート） |
 | `frontend/nginx-proxy-params.conf` | API の中継の共通の設定 |
 | `frontend/nginx-require-backend-internal-url.sh` | 中継先 `BACKEND_INTERNAL_URL` の起動前の検査 |
