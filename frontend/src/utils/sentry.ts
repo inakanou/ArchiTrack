@@ -178,6 +178,10 @@ export function initSentry(): void {
     return;
   }
 
+  // 録画のページの URL の記録（rrweb の Meta）には `beforeAddRecordingEvent` が呼ばれず伏せられないため、
+  // トークン付き（伏せ字の対象がある）URL で開いたページでは録画を始めない（要件37.3, 42.4）
+  const canRecordReplay = redactUrl(window.location.href) === window.location.href;
+
   Sentry.init({
     dsn,
     environment: import.meta.env.MODE || 'development',
@@ -185,13 +189,17 @@ export function initSentry(): void {
     // パフォーマンストレーシング
     integrations: [
       Sentry.browserTracingIntegration(),
-      Sentry.replayIntegration({
-        // セッションリプレイ（オプション）
-        maskAllText: true,
-        blockAllMedia: true,
-        // 記録に載る URL のトークンを伏せる（要件37.3, 42.4）
-        beforeAddRecordingEvent: scrubReplayRecordingEvent,
-      }),
+      ...(canRecordReplay
+        ? [
+            Sentry.replayIntegration({
+              // セッションリプレイ（オプション）
+              maskAllText: true,
+              blockAllMedia: true,
+              // 記録に載る URL のトークンを伏せる（要件37.3, 42.4）
+              beforeAddRecordingEvent: scrubReplayRecordingEvent,
+            }),
+          ]
+        : []),
     ],
 
     // パフォーマンス監視
@@ -216,9 +224,10 @@ export function initSentry(): void {
       // URL のトークンを伏せてから記録・送信する（要件37.3, 42.4）
       const event = scrubSentryEvent(rawEvent);
 
-      // 開発環境では詳細ログを出力
+      // 開発環境では捕捉したことを出力する。事象の全体は URL を持ち、console の出力は録画に
+      // 入るため出さない
       if (import.meta.env.DEV) {
-        console.debug('[Sentry] Event captured:', event, hint);
+        console.debug('[Sentry] Event captured:', event.event_id, hint?.originalException);
       }
 
       // 特定のエラーを除外

@@ -181,7 +181,11 @@ describe('Sentry Utilities', () => {
 
       beforeSend(event, hint);
 
-      expect(console.debug).toHaveBeenCalledWith('[Sentry] Event captured:', event, hint);
+      expect(console.debug).toHaveBeenCalledWith(
+        '[Sentry] Event captured:',
+        undefined,
+        hint.originalException
+      );
     });
   });
 
