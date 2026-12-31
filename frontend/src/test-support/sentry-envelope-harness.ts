@@ -48,10 +48,10 @@ export async function runSentryScenario(openedUrl: string, initSentry: () => voi
   vi.stubEnv('VITE_SENTRY_DSN', 'https://public@o0.ingest.example.com/1');
   vi.spyOn(console, 'info').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response('{}', { status: 200 }))
-  );
+  // SDK はブラウザでは組み込みの fetch だけを計測するため、文字列にした形を組み込みと同じにする
+  const fakeFetch = async (): Promise<Response> => new Response('{}', { status: 200 });
+  fakeFetch.toString = () => 'function fetch() { [native code] }';
+  vi.stubGlobal('fetch', fakeFetch);
   window.history.replaceState(null, '', openedUrl);
 
   // SDK は Node.js の上では録画を始めないため、初期化の間だけブラウザに見せる
