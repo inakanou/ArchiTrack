@@ -3245,7 +3245,10 @@ describe('ReceivedQuotationForm', () => {
         await typeFirstLineName();
         await userEvent.click(screen.getByRole('button', { name: '行1の操作メニュー' }));
         await userEvent.click(screen.getByRole('menuitem', { name: '詳細' }));
+        // 詳細を開くと次の描画で条件の欄へフォーカスが移る。待たずに入力すると途中で条件の欄へ入る
+        await waitFor(() => expect(screen.getByLabelText('行1 条件')).toHaveFocus());
         await userEvent.type(screen.getByLabelText('行1 換算の数量'), '12');
+        expect(screen.getByLabelText('行1 換算の数量')).toHaveValue('12');
         await userEvent.click(screen.getByRole('button', { name: /登録/ }));
 
         expect(await screen.findByTestId('line-item-errors-0')).toHaveTextContent(
