@@ -178,10 +178,16 @@ describe('SentryScrubber（initSentry の送信前の処理）', () => {
   /**
    * @requirement user-authentication/REQ-42.4
    */
-  it('個人情報を既定で付けない設定（sendDefaultPii: false）で初期化する', () => {
+  it('個人情報・Cookie・要求本文・問い合わせの値を集めない設定（dataCollection）で初期化する', () => {
     const options = initOptions();
 
-    expect(options.sendDefaultPii).toBe(false);
+    expect(options.dataCollection).toMatchObject({
+      userInfo: false,
+      cookies: false,
+      httpBodies: [],
+      databaseQueryData: false,
+      queues: false,
+    });
   });
 });
 
