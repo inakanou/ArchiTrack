@@ -166,6 +166,29 @@ export function scrubReplayRecordingEvent<T>(recordingEvent: T): T {
   return recordingEvent;
 }
 
+/** 利用者や接続元を示す見出し・クエリのキー（SDK 10 が既定で除いていたもの） */
+const IDENTIFYING_KEYS = { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] };
+
+/**
+ * 収集する情報の範囲（要件42.4）
+ *
+ * SDK 11 は指定が無いと利用者の情報・Cookie・本文なども集めるため、SDK 10 の既定と同じ範囲に絞る。
+ * 指定しない欄は「集める」になるので、ブラウザで使わない欄も明示して閉じる。
+ */
+const DATA_COLLECTION = {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: { request: IDENTIFYING_KEYS, response: IDENTIFYING_KEYS },
+  httpBodies: [],
+  urlQueryParams: IDENTIFYING_KEYS,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  frameContextLines: 7,
+} satisfies Sentry.BrowserOptions['dataCollection'];
+
 /**
  * Sentryの初期化
  * VITE_SENTRY_DSNが設定されている場合のみ有効化
@@ -185,6 +208,16 @@ export function initSentry(): void {
   Sentry.init({
     dsn,
     environment: import.meta.env.MODE || 'development',
+
+    dataCollection: DATA_COLLECTION,
+
+    // トレースを 1 つの事象として送り、`beforeSendTransaction` の伏せ字を通す（要件42.4）。
+    // SDK 11 の既定（stream）ではこの関数が呼ばれない。static は次のメジャー版で廃止される予定のため、
+    // そのときは `beforeSendSpan` の伏せ字に作り直す
+    traceLifecycle: 'static',
+
+    // メッセージに呼び出し元の情報を付けない（SDK 10 の既定と同じ）
+    attachStacktrace: false,
 
     // パフォーマンストレーシング
     integrations: [

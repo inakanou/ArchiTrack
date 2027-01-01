@@ -49,7 +49,7 @@ export interface ItemSelectionPanelProps {
   /** 項目選択変更時のコールバック（保存ボタンクリック時に呼ばれる） */
   onItemSelectionChange: (items: ItemSelectionInput[]) => Promise<void> | void;
   /** 見積依頼方法変更時のコールバック（保存ボタンクリック時に呼ばれる） */
-  onMethodChange: (method: EstimateRequestMethod) => void;
+  onMethodChange: (method: EstimateRequestMethod) => Promise<void> | void;
   /** 内訳書を本文に含める変更時のコールバック */
   onIncludeBreakdownChange: (value: boolean) => void;
   /** ローディング状態 */
@@ -337,13 +337,24 @@ export function ItemSelectionPanel({
 
       await onItemSelectionChange(changes);
 
-      // 見積依頼方法が変更されていれば送信
-      if (localMethod !== method) {
-        onMethodChange(localMethod);
-      }
-
-      // サーバー状態を更新
+      // サーバー状態を更新（この後の方法の保存が失敗しても、項目の選択は保存済み）
       setServerSelections({ ...localSelections });
+
+      // 見積依頼方法が変更されていれば送信し、終わってから完了を知らせる
+      if (localMethod !== method) {
+        try {
+          await onMethodChange(localMethod);
+        } catch (err) {
+          setLocalMethod(method);
+          setFeedback({
+            type: 'error',
+            message:
+              getEstimateRequestNotFoundMessage(err, 'estimateRequest') ??
+              '見積依頼方法の保存に失敗しました。元の方法に戻しました。',
+          });
+          return;
+        }
+      }
 
       setFeedback({ type: 'success', message: '保存しました' });
     } catch (err) {

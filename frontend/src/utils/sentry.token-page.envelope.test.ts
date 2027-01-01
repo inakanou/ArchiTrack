@@ -45,6 +45,14 @@ describe('Sentry が実際に送る内容（トークン付きの URL で開い�
     expect(allSent()).not.toContain('"infer_ip":"auto"');
   });
 
+  it('メッセージに呼び出し元の情報（スタックトレース）を付けない', () => {
+    const message = sentEnvelopes.find((envelope) =>
+      envelope.includes('"message":"envelope-test-message"')
+    );
+    expect(message).toBeDefined();
+    expect(message).not.toContain('"stacktrace"');
+  });
+
   it('画面の録画（リプレイ）を始めない', () => {
     expect(sentEnvelopes.length).toBeGreaterThan(0);
     expect(allSent()).not.toContain('"type":"replay_');

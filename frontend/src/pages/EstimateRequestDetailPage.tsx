@@ -545,6 +545,10 @@ export default function EstimateRequestDetailPage() {
   const [operationError, setOperationError] = useState<string | null>(null);
   const [showTextPanel, setShowTextPanel] = useState(false);
   const [isTextLoading, setIsTextLoading] = useState(false);
+  // 見積依頼文のパネルの最新の開閉。保存の完了を待つ間に開閉されても、完了の後に正しく判断するために持つ
+  const showTextPanelRef = useRef(false);
+  // 見積依頼文の取得の通し番号。後から始めた取得より遅れて届いた古い応答を捨てるために持つ
+  const textRequestSeqRef = useRef(0);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -630,31 +634,45 @@ export default function EstimateRequestDetailPage() {
   }, [fetchData]);
 
   /**
-   * 見積依頼文を取得
+   * 見積依頼文を取得してパネルへ反映する（最後に始めた取得の結果だけを使う）
    */
-  const handleShowText = useCallback(async () => {
+  const loadEstimateText = useCallback(async () => {
     if (!id) return;
 
-    if (showTextPanel) {
-      setShowTextPanel(false);
-      return;
-    }
-
+    const seq = ++textRequestSeqRef.current;
+    const isLatest = () => seq === textRequestSeqRef.current;
     setIsTextLoading(true);
-    setShowTextPanel(true);
 
     try {
       const textData = await getEstimateRequestText(id);
+      if (!isLatest()) return;
       setEstimateText(textData);
       setTextErrorMessage(null);
     } catch (error) {
+      if (!isLatest()) return;
       const failure = resolveTextFetchFailure(error);
       setEstimateText(failure.text);
       setTextErrorMessage(failure.errorMessage);
     } finally {
-      setIsTextLoading(false);
+      if (isLatest()) {
+        setIsTextLoading(false);
+      }
     }
-  }, [id, showTextPanel]);
+  }, [id]);
+
+  /**
+   * 見積依頼文のパネルを開閉する（開くときに取得する）
+   */
+  const handleShowText = useCallback(async () => {
+    if (!id) return;
+
+    const opening = !showTextPanelRef.current;
+    showTextPanelRef.current = opening;
+    setShowTextPanel(opening);
+    if (opening) {
+      await loadEstimateText();
+    }
+  }, [id, loadEstimateText]);
 
   /**
    * 項目選択変更
@@ -678,22 +696,11 @@ export default function EstimateRequestDetailPage() {
 
       // テキストパネルが開いている場合は本文を再取得し、【内容】を保存後の選択へ揃える（6.8 / Task 98.1）。
       // 本文の再取得の失敗はパネル側に表示し、保存の失敗として扱わない（4.8）
-      if (showTextPanel) {
-        setIsTextLoading(true);
-        try {
-          const textData = await getEstimateRequestText(id);
-          setEstimateText(textData);
-          setTextErrorMessage(null);
-        } catch (error) {
-          const failure = resolveTextFetchFailure(error);
-          setEstimateText(failure.text);
-          setTextErrorMessage(failure.errorMessage);
-        } finally {
-          setIsTextLoading(false);
-        }
+      if (showTextPanelRef.current) {
+        await loadEstimateText();
       }
     },
-    [id, showTextPanel]
+    [id, loadEstimateText]
   );
 
   /**
@@ -708,30 +715,20 @@ export default function EstimateRequestDetailPage() {
         const updated = await updateEstimateRequest(id, { method }, request.updatedAt);
         setRequest(updated);
         // テキストパネルが開いている場合は再取得
-        if (showTextPanel) {
-          setIsTextLoading(true);
-          try {
-            const textData = await getEstimateRequestText(id);
-            setEstimateText(textData);
-            setTextErrorMessage(null);
-          } catch (error) {
-            const failure = resolveTextFetchFailure(error);
-            setEstimateText(failure.text);
-            setTextErrorMessage(failure.errorMessage);
-          } finally {
-            setIsTextLoading(false);
-          }
+        if (showTextPanelRef.current) {
+          await loadEstimateText();
         }
       } catch (err) {
         // 404 は握りつぶさず、見積依頼が見つからない旨を表示する（REQ-10.6）。
-        // 404 以外の失敗の扱いは Task 105.1 の対象外
         const notFoundMessage = getEstimateRequestNotFoundMessage(err, 'estimateRequest');
         if (notFoundMessage) {
           setOperationError(notFoundMessage);
         }
+        // 呼び出し元（ItemSelectionPanel）が保存の失敗を表示し、方法を元へ戻す（4.9）
+        throw err;
       }
     },
-    [id, request, showTextPanel]
+    [id, request, loadEstimateText]
   );
 
   /**
@@ -750,19 +747,8 @@ export default function EstimateRequestDetailPage() {
         );
         setRequest(updated);
         // テキストパネルが開いている場合は再取得
-        if (showTextPanel) {
-          setIsTextLoading(true);
-          try {
-            const textData = await getEstimateRequestText(id);
-            setEstimateText(textData);
-            setTextErrorMessage(null);
-          } catch (error) {
-            const failure = resolveTextFetchFailure(error);
-            setEstimateText(failure.text);
-            setTextErrorMessage(failure.errorMessage);
-          } finally {
-            setIsTextLoading(false);
-          }
+        if (showTextPanelRef.current) {
+          await loadEstimateText();
         }
       } catch (err) {
         // 404 は握りつぶさず、見積依頼が見つからない旨を表示する（REQ-10.6）。
@@ -773,7 +759,7 @@ export default function EstimateRequestDetailPage() {
         }
       }
     },
-    [id, request, showTextPanel]
+    [id, request, loadEstimateText]
   );
 
   /**
