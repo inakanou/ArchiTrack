@@ -109,6 +109,44 @@ export function scrubSentryBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Bre
 }
 
 /**
+ * トレースの事象から機密を除く（要件42.4、48.8）
+ *
+ * 要求の情報に加えて、外への要求などの各区間（span）が持つ URL とクエリも同じ規則で伏せる。
+ */
+export function scrubSentryTransaction<T extends Sentry.Event>(event: T): T {
+  for (const span of event.spans ?? []) {
+    if (typeof span.description === 'string') {
+      span.description = redactSensitiveText(span.description);
+    }
+    span.data = sanitizeLogFields(span.data) as typeof span.data;
+  }
+  return scrubSentryEvent(event);
+}
+
+/** 利用者や接続元を示すヘッダー・クエリのキー（SDK 10 が既定で除いていたもの） */
+const IDENTIFYING_KEYS = { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] };
+
+/**
+ * 収集する情報の範囲（要件42.4）
+ *
+ * SDK 11 は指定が無いと、利用者の IP・Cookie・要求本文（パスワードを含む）なども集める。
+ * 指定しない欄は「集める」になるので、使わない欄も明示して閉じる。
+ */
+const DATA_COLLECTION = {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: { request: IDENTIFYING_KEYS, response: IDENTIFYING_KEYS },
+  httpBodies: [],
+  urlQueryParams: IDENTIFYING_KEYS,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  frameContextLines: 7,
+} satisfies Sentry.NodeOptions['dataCollection'];
+
+/**
  * Sentryの初期化
  * SENTRY_DSNが設定されている場合のみ有効化
  */
@@ -127,12 +165,21 @@ export function initSentry(): void {
     // パフォーマンストレーシング
     tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0, // 本番10%, 開発100%
 
-    // プロファイリング（オプション）
-    profilesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
+    // プロファイリング（オプション）。対象にするかは起動ごとに決まり、トレースの間だけ計測する
+    profileSessionSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
+    profileLifecycle: 'trace',
     integrations: [nodeProfilingIntegration()],
 
-    // 利用者の IP・Cookie などの個人情報を既定で付けない（要件42.4）
-    sendDefaultPii: false,
+    // 利用者の IP・Cookie・要求本文などを集めない（要件42.4）
+    dataCollection: DATA_COLLECTION,
+
+    // トレースを 1 つの事象として送り、`beforeSendTransaction` の伏せ字を通す（要件42.4）。
+    // SDK 11 の既定（stream）ではこの関数が呼ばれない。static は次のメジャー版で廃止される予定のため、
+    // そのときは `beforeSendSpan` の伏せ字に作り直す
+    traceLifecycle: 'static',
+
+    // メッセージに呼び出し元の情報を付けない（SDK 10 の既定と同じ）
+    attachStacktrace: false,
 
     beforeBreadcrumb(breadcrumb) {
       return scrubSentryBreadcrumb(breadcrumb);
@@ -158,7 +205,7 @@ export function initSentry(): void {
 
     // トレースの事象も要求の情報を持つため、同じ規則で除く（要件42.4）
     beforeSendTransaction(event) {
-      return scrubSentryEvent(event);
+      return scrubSentryTransaction(event);
     },
   });
 

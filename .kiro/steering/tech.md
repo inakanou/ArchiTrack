@@ -130,7 +130,7 @@ ArchiTrack/
 - `@testing-library/jest-dom` ^7.0.0 - Jest DOMマッチャー
 - `@testing-library/user-event` ^14.6.1 - ユーザーイベントシミュレーション
 - `jsdom` ^30.0.1 - ブラウザ環境シミュレーション
-- `@sentry/react` ^10.69.0 - Sentryエラートラッキング（Frontend）
+- `@sentry/react` ^11.20.0 - Sentryエラートラッキング（Frontend）
 - `axe-playwright` ^2.2.2 - アクセシビリティ自動テスト
 - `storybook` ^10.4.4 - コンポーネントドキュメント・開発環境（Storybook 10.x）
 - `@storybook/react` ^10.4.6 - Storybook React統合（10.x系）
@@ -274,8 +274,8 @@ grep -rnE "outline: ?['\"]none['\"]" frontend/src --include=*.ts --include=*.tsx
 - `express-rate-limit` ^8.5.2 - レート制限
 - `zod` ^4.6.7 - スキーマバリデーション
 - `dotenv` ^17.4.2 - 環境変数管理
-- `@sentry/node` ^10.51.0 - Sentryエラートラッキング（Backend）
-- `@sentry/profiling-node` ^10.69.0 - Sentryプロファイリング
+- `@sentry/node` ^11.20.0 - Sentryエラートラッキング（Backend）
+- `@sentry/profiling-node` ^11.20.0 - Sentryプロファイリング
 - `pino` ^10.3.1 - ロガー
 - `pino-http` ^11.0.0 - HTTP ロギングミドルウェア
 - `pino-pretty` ^13.1.3 - ログの整形出力（開発環境）
